@@ -1,0 +1,205 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum ApiKeyScope {
+  READ_ONLY
+  TRADING
+}
+
+enum ExchangeEnv {
+  DEMO
+  PRODUCTION
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum TradeCardState {
+  DRAFT
+  AWAITING_APPROVAL
+  APPROVED
+  REJECTED
+  EXECUTING
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum OrderStatus {
+  PENDING
+  SUBMITTED
+  PARTIALLY_FILLED
+  FILLED
+  CANCELLED
+  REJECTED
+  FAILED
+}
+
+enum OrderType {
+  LIMIT
+  MARKET
+  STOP_LOSS
+  TAKE_PROFIT
+}
+
+enum OrderSide {
+  BUY
+  SELL
+}
+
+enum Playbook {
+  NEUTRAL_GRID
+  MOMENTUM
+}
+
+model User {
+  id                String      @id @default(cuid())
+  email             String?     @unique
+  telegramId        String      @unique
+  telegramUsername  String?
+  role              UserRole    @default(USER)
+  isActive          Boolean     @default(true)
+  defaultExchangeEnv ExchangeEnv @default(DEMO)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  apiKeys     ApiKey[]
+  policies    Policy[]
+  tradeCards  TradeCard[]
+  orders      Order[]
+  auditLogs   Audit[]
+
+  @@index([telegramId])
+}
+
+model ApiKey {
+  id          String      @id @default(cuid())
+  userId      String
+  exchange    String      @default("blofin")
+  environment ExchangeEnv
+  scope       ApiKeyScope
+  apiKey      String      // Encrypted
+  secretKey   String      // Encrypted
+  passphrase  String?     // Encrypted
+  isActive    Boolean     @default(true)
+  lastUsedAt  DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: CASCADE)
+
+  @@unique([userId, exchange, environment])
+  @@index([userId, isActive])
+}
+
+model Policy {
+  id                        String     @id @default(cuid())
+  userId                    String
+  riskLevel                 RiskLevel  @default(LOW)
+  dailyLossLimitPct         Float      @default(0.02)
+  perTradeCapPct            Float      @default(0.02)
+  maxLeverage               Int        @default(2)
+  allowedPlaybooks          Playbook[]
+  makerBias                 Boolean    @default(true)
+  fundingCeilingBp          Int        @default(8)
+  slippageBps               Int        @default(10)
+  requireDoubleConfirmAbovePct Float   @default(0.05)
+  isActive                  Boolean    @default(true)
+  createdAt                 DateTime   @default(now())
+  updatedAt                 DateTime   @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: CASCADE)
+
+  @@unique([userId, isActive])
+  @@index([userId])
+}
+
+model TradeCard {
+  id              String         @id @default(cuid())
+  userId          String
+  symbol          String
+  playbook        Playbook
+  params          Json           // Grid params, momentum params, etc.
+  rationale       Json           // Market regime, indicators, etc.
+  estimates       Json           // Expected returns, fees, etc.
+  state           TradeCardState @default(DRAFT)
+  approvalMessageId String?      // Telegram message ID
+  approvedAmount  Float?
+  rejectionReason String?
+  expiresAt       DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: CASCADE)
+  orders Order[]
+
+  @@index([userId, state])
+  @@index([state, expiresAt])
+}
+
+model Order {
+  id              String      @id @default(cuid())
+  userId          String
+  tradeCardId     String?
+  clientOrderId   String      @unique // Idempotency key
+  exchangeOrderId String?
+  symbol          String
+  side            OrderSide
+  type            OrderType
+  price           Float?
+  quantity        Float
+  leverage        Int?
+  status          OrderStatus @default(PENDING)
+  filledQuantity  Float       @default(0)
+  averagePrice    Float?
+  fee             Float?
+  feeCurrency     String?
+  stopLoss        Float?
+  takeProfit      Float?
+  isPostOnly      Boolean     @default(false)
+  errorMessage    String?
+  submittedAt     DateTime?
+  filledAt        DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: CASCADE)
+  tradeCard TradeCard? @relation(fields: [tradeCardId], references: [id], onDelete: SET NULL)
+
+  @@index([userId, status])
+  @@index([tradeCardId])
+  @@index([clientOrderId])
+  @@index([exchangeOrderId])
+}
+
+model Audit {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SET NULL)
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+}

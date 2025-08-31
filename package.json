@@ -1,0 +1,43 @@
+{
+  "name": "happetrade",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minimal, safe-by-default, human-approved trade workflow on Blofin",
+  "scripts": {
+    "dev": "turbo run dev",
+    "dev:api": "turbo run dev --filter=@happetrade/api",
+    "dev:bot": "turbo run dev --filter=@happetrade/bot-telegram",
+    "dev:engine": "turbo run dev --filter=@happetrade/opp-engine",
+    "dev:executor": "turbo run dev --filter=@happetrade/executor",
+    "build": "turbo run build",
+    "build:api": "turbo run build --filter=@happetrade/api",
+    "test": "turbo run test",
+    "test:unit": "turbo run test:unit",
+    "test:e2e": "turbo run test:e2e",
+    "test:coverage": "turbo run test:coverage",
+    "lint": "turbo run lint",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
+    "typecheck": "turbo run typecheck",
+    "db:migrate": "prisma migrate dev",
+    "db:generate": "prisma generate",
+    "db:studio": "prisma studio",
+    "clean": "turbo run clean && rm -rf node_modules"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@typescript-eslint/eslint-plugin": "^6.19.0",
+    "@typescript-eslint/parser": "^6.19.0",
+    "eslint": "^8.56.0",
+    "eslint-config-prettier": "^9.1.0",
+    "eslint-plugin-prettier": "^5.1.3",
+    "prettier": "^3.2.4",
+    "prisma": "^5.8.1",
+    "turbo": "^1.11.3",
+    "typescript": "^5.3.3"
+  },
+  "packageManager": "pnpm@8.14.1",
+  "engines": {
+    "node": ">=18.0.0",
+    "pnpm": ">=8.0.0"
+  }
+}
