@@ -1,0 +1,37 @@
+{
+  "name": "@happetrade/bot-telegram",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file=.env src/index.ts",
+    "build": "tsc",
+    "start": "node --env-file=.env dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "@happetrade/core-policy": "workspace:*",
+    "@happetrade/shared-schemas": "workspace:*",
+    "@happetrade/shared-utils": "workspace:*",
+    "@prisma/client": "^5.22.0",
+    "grammy": "^1.30.0",
+    "@grammyjs/conversations": "^1.2.0",
+    "@grammyjs/hydrate": "^1.4.1",
+    "@grammyjs/i18n": "^1.0.2",
+    "@grammyjs/menu": "^1.2.2",
+    "@grammyjs/runner": "^2.0.3",
+    "@grammyjs/storage-redis": "^2.4.2",
+    "ioredis": "^5.4.1",
+    "axios": "^1.7.7",
+    "date-fns": "^4.1.0",
+    "dotenv": "^16.4.5",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

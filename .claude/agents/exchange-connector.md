@@ -1,6 +1,6 @@
 ---
 name: exchange-connector
-description: Implements exchange-specific integrations, handles API authentication, manages order execution with idempotency, and maintains WebSocket connections for the HappeTrade MVP. Specializes in Blofin API with demo/prod support.
+description: Implements exchange-specific integrations, handles API authentication, manages order execution with idempotency, and maintains WebSocket connections for the HappeTrade MVP. Specializes in Blofin API with demo/prod support. Use PROACTIVELY
 model: inherit
 ---
 

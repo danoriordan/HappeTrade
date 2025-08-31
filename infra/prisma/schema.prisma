@@ -100,7 +100,7 @@ model ApiKey {
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: CASCADE)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, exchange, environment])
   @@index([userId, isActive])
@@ -122,7 +122,7 @@ model Policy {
   createdAt                 DateTime   @default(now())
   updatedAt                 DateTime   @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: CASCADE)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, isActive])
   @@index([userId])
@@ -144,7 +144,7 @@ model TradeCard {
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
-  user   User    @relation(fields: [userId], references: [id], onDelete: CASCADE)
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   orders Order[]
 
   @@index([userId, state])
@@ -177,8 +177,8 @@ model Order {
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
 
-  user      User       @relation(fields: [userId], references: [id], onDelete: CASCADE)
-  tradeCard TradeCard? @relation(fields: [tradeCardId], references: [id], onDelete: SET NULL)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tradeCard TradeCard? @relation(fields: [tradeCardId], references: [id], onDelete: SetNull)
 
   @@index([userId, status])
   @@index([tradeCardId])
@@ -197,7 +197,7 @@ model Audit {
   userAgent String?
   createdAt DateTime @default(now())
 
-  user User? @relation(fields: [userId], references: [id], onDelete: SET NULL)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([userId])
   @@index([entity, entityId])

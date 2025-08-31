@@ -1,0 +1,40 @@
+{
+  "name": "@happetrade/opp-engine",
+  "version": "1.0.0",
+  "description": "Opportunity engine for HappeTrade - generates trading signals and trade cards",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "lint": "eslint src --fix",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@happetrade/adapters-blofin": "workspace:*",
+    "@happetrade/core-policy": "workspace:*",
+    "@happetrade/shared-schemas": "workspace:*",
+    "@happetrade/shared-utils": "workspace:*",
+    "@prisma/client": "^5.7.0",
+    "bullmq": "^5.1.0",
+    "ioredis": "^5.3.2",
+    "node-cron": "^3.0.3",
+    "dotenv": "^16.3.1",
+    "pino": "^8.17.1",
+    "pino-pretty": "^10.3.0",
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.5",
+    "@types/node-cron": "^3.0.11",
+    "@typescript-eslint/eslint-plugin": "^6.15.0",
+    "@typescript-eslint/parser": "^6.15.0",
+    "eslint": "^8.56.0",
+    "tsx": "^4.6.2",
+    "typescript": "^5.3.3",
+    "vitest": "^1.1.0"
+  }
+}

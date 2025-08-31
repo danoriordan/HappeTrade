@@ -1,7 +1,8 @@
 ---
 name: data-layer
-description: Manages database schema design, Prisma models, migrations, data access patterns, and Redis job queues for the HappeTrade MVP. Implements repository pattern, audit logging, and transaction management.
+description: Manages database schema design, Prisma models, migrations, data access patterns, and Redis job queues for the HappeTrade MVP. Implements repository pattern, audit logging, and transaction management. Use PROACTIVELY.
 model: inherit
+color: green
 ---
 
 # data-layer Agent

@@ -1,0 +1,13 @@
+{
+  "welcome": "Welcome to HappeTrade!",
+  "start_message": "I'm your trading assistant that helps you execute smart trades with human approval.",
+  "connect_exchange": "Connect Exchange",
+  "learn_more": "Learn More",
+  "panic_confirm": "EMERGENCY STOP REQUESTED",
+  "panic_warning": "This will cancel ALL open orders and close ALL positions at market.",
+  "confirm": "Confirm",
+  "cancel": "Cancel",
+  "error": "An error occurred. Please try again.",
+  "unauthorized": "Please connect your account first. Use /start to begin.",
+  "rate_limit": "Rate limit exceeded. Please wait before trying again."
+}

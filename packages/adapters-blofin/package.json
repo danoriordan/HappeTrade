@@ -1,0 +1,29 @@
+{
+  "name": "@happetrade/adapters-blofin",
+  "version": "0.1.0",
+  "description": "Blofin exchange adapter for HappeTrade",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "clean": "rm -rf dist",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --ext .ts,.tsx"
+  },
+  "dependencies": {
+    "@happetrade/shared-schemas": "workspace:*",
+    "@happetrade/shared-utils": "workspace:*",
+    "axios": "^1.7.9",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.9",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.5.3"
+  },
+  "files": [
+    "dist/**/*"
+  ],
+  "license": "MIT"
+}

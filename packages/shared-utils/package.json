@@ -1,0 +1,26 @@
+{
+  "name": "@happetrade/shared-utils",
+  "version": "0.1.0",
+  "description": "Shared utilities, logger, and error handling for HappeTrade",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "clean": "rm -rf dist",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --ext .ts,.tsx"
+  },
+  "dependencies": {
+    "pino": "^9.5.0",
+    "pino-pretty": "^13.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.9",
+    "typescript": "^5.5.3"
+  },
+  "files": [
+    "dist/**/*"
+  ],
+  "license": "MIT"
+}

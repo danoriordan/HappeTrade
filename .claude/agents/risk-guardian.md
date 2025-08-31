@@ -1,6 +1,6 @@
 ---
 name: risk-guardian
-description: Enforces risk management policies, validates trade parameters, monitors exposure, and implements circuit breakers for the HappeTrade MVP. Acts as the guardian of user capital with comprehensive risk checks.
+description: Enforces risk management policies, validates trade parameters, monitors exposure, and implements circuit breakers for the HappeTrade MVP. Acts as the guardian of user capital with comprehensive risk checks. Use PROACTIVELY.
 model: inherit
 ---
 

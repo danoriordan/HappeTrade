@@ -1,6 +1,6 @@
 ---
 name: telegram-ui
-description: Manages all Telegram bot interactions, implements approval workflows with inline keyboards, handles user commands, and delivers real-time alerts for the HappeTrade MVP. Primary user interface with mobile-optimized flows.
+description: Manages all Telegram bot interactions, implements approval workflows with inline keyboards, handles user commands, and delivers real-time alerts for the HappeTrade MVP. Primary user interface with mobile-optimized flows. Use PROACTIVELY.
 model: inherit
 ---
 

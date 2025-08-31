@@ -1,6 +1,6 @@
 ---
 name: strategy-engine
-description: Implements trading strategies (Neutral Grid and Momentum), generates opportunity cards, performs market regime detection, and calculates optimal trade parameters for the HappeTrade MVP.
+description: Implements trading strategies (Neutral Grid and Momentum), generates opportunity cards, performs market regime detection, and calculates optimal trade parameters for the HappeTrade MVP. Use PROACTIVELY.
 model: inherit
 ---
 

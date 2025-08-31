@@ -1,6 +1,6 @@
 ---
 name: testing-harness
-description: Creates comprehensive test suites, implements recorded fixtures for exchange APIs, builds E2E tests for user flows, and ensures code quality for the HappeTrade MVP. Covers unit, integration, and E2E testing.
+description: Creates comprehensive test suites, implements recorded fixtures for exchange APIs, builds E2E tests for user flows, and ensures code quality for the HappeTrade MVP. Covers unit, integration, and E2E testing. Use PROACTIVELY.
 model: inherit
 ---
 

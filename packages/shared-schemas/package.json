@@ -1,0 +1,25 @@
+{
+  "name": "@happetrade/shared-schemas",
+  "version": "0.1.0",
+  "description": "Shared Zod schemas for HappeTrade",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "clean": "rm -rf dist",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --ext .ts,.tsx"
+  },
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.9",
+    "typescript": "^5.5.3"
+  },
+  "files": [
+    "dist/**/*"
+  ],
+  "license": "MIT"
+}

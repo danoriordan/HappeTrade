@@ -1,6 +1,6 @@
 ---
 name: infra-setup
-description: Handles infrastructure setup, DevOps configuration, and project scaffolding for the HappeTrade MVP. Creates pnpm monorepo structure, Docker environments, CI/CD pipelines, and development tooling.
+description: Handles infrastructure setup, DevOps configuration, and project scaffolding for the HappeTrade MVP. Creates pnpm monorepo structure, Docker environments, CI/CD pipelines, and development tooling. Use PROACTIVELY.
 model: inherit
 ---
 

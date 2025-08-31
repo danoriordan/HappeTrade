@@ -20,8 +20,7 @@
     "noUncheckedIndexedAccess": true,
     "allowJs": false,
     "incremental": true,
-    "outDir": "./dist",
-    "rootDir": "./",
+    "composite": true,
     "baseUrl": ".",
     "paths": {
       "@happetrade/shared-schemas": ["packages/shared-schemas/src"],
@@ -30,5 +29,15 @@
       "@happetrade/adapters-blofin": ["packages/adapters-blofin/src"]
     }
   },
+  "references": [
+    { "path": "./packages/shared-schemas" },
+    { "path": "./packages/shared-utils" },
+    { "path": "./packages/core-policy" },
+    { "path": "./packages/adapters-blofin" },
+    { "path": "./apps/api" },
+    { "path": "./apps/bot-telegram" },
+    { "path": "./apps/opp-engine" },
+    { "path": "./apps/executor" }
+  ],
   "exclude": ["node_modules", "dist", "build", "coverage", ".turbo"]
 }

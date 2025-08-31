@@ -1,7 +1,8 @@
 ---
 name: api-gateway
-description: Builds the REST API gateway with Fastify, implements authentication/authorization, creates OpenAPI documentation, and handles webhook processing for the HappeTrade MVP.
+description: Builds the REST API gateway with Fastify, implements authentication/authorization, creates OpenAPI documentation, and handles webhook processing for the HappeTrade MVP. Use PROACTIVELY
 model: inherit
+color: purple
 ---
 
 # api-gateway Agent
