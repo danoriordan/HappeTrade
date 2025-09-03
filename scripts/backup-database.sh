@@ -43,9 +43,9 @@ elif [ "$ENVIRONMENT" == "staging" ]; then
 else
     # Development
     DB_HOST=${DEV_DB_HOST:-localhost}
-    DB_PORT=${DEV_DB_PORT:-5432}
-    DB_NAME=${DEV_DB_NAME:-happetrade}
-    DB_USER=${DEV_DB_USER:-postgres}
+    DB_PORT=${DEV_DB_PORT:-5433}
+    DB_NAME=${DEV_DB_NAME:-happetrade_dev}
+    DB_USER=${DEV_DB_USER:-happetrade}
     BACKUP_NAME="happetrade_dev_${VERSION_TAG}_${TIMESTAMP}"
 fi
 
@@ -58,7 +58,7 @@ echo -e "${YELLOW}Creating backup...${NC}"
 
 # Create SQL dump
 if command -v pg_dump &> /dev/null; then
-    PGPASSWORD=${DB_PASSWORD:-postgres} pg_dump \
+    PGPASSWORD=${DB_PASSWORD:-happetrade123} pg_dump \
         -h "$DB_HOST" \
         -p "$DB_PORT" \
         -U "$DB_USER" \
@@ -74,7 +74,7 @@ if command -v pg_dump &> /dev/null; then
 else
     # Fallback to Docker if pg_dump not available
     echo -e "${YELLOW}Using Docker for backup...${NC}"
-    docker exec -t happetrade-postgres-1 pg_dump \
+    docker exec -t happetrade-postgres pg_dump \
         -U "$DB_USER" \
         -d "$DB_NAME" \
         --clean \
@@ -88,8 +88,8 @@ fi
 
 # Get database statistics
 if [ "$ENVIRONMENT" == "development" ] && command -v docker &> /dev/null; then
-    TABLE_COUNT=$(docker exec happetrade-postgres-1 psql -U postgres -d happetrade -t -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public';" | xargs)
-    TOTAL_SIZE=$(docker exec happetrade-postgres-1 psql -U postgres -d happetrade -t -c "SELECT pg_size_pretty(pg_database_size('happetrade'));" | xargs)
+    TABLE_COUNT=$(docker exec happetrade-postgres psql -U happetrade -d happetrade_dev -t -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public';" | xargs)
+    TOTAL_SIZE=$(docker exec happetrade-postgres psql -U happetrade -d happetrade_dev -t -c "SELECT pg_size_pretty(pg_database_size('happetrade_dev'));" | xargs)
 else
     TABLE_COUNT="N/A"
     TOTAL_SIZE="N/A"

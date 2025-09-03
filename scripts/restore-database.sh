@@ -58,9 +58,9 @@ elif [ "$ENVIRONMENT" == "staging" ]; then
 else
     # Development
     DB_HOST=${DEV_DB_HOST:-localhost}
-    DB_PORT=${DEV_DB_PORT:-5432}
-    DB_NAME=${DEV_DB_NAME:-happetrade}
-    DB_USER=${DEV_DB_USER:-postgres}
+    DB_PORT=${DEV_DB_PORT:-5433}
+    DB_NAME=${DEV_DB_NAME:-happetrade_dev}
+    DB_USER=${DEV_DB_USER:-happetrade}
 fi
 
 # Create temp directory
@@ -97,7 +97,7 @@ SAFETY_BACKUP="./backups/pre_restore_${ENVIRONMENT}_$(date +%Y%m%d_%H%M%S).sql"
 mkdir -p "$(dirname "$SAFETY_BACKUP")"
 
 if command -v pg_dump &> /dev/null; then
-    PGPASSWORD=${DB_PASSWORD:-postgres} pg_dump \
+    PGPASSWORD=${DB_PASSWORD:-happetrade123} pg_dump \
         -h "$DB_HOST" \
         -p "$DB_PORT" \
         -U "$DB_USER" \
@@ -108,7 +108,7 @@ if command -v pg_dump &> /dev/null; then
         --no-privileges \
         > "$SAFETY_BACKUP" 2>/dev/null || true
 else
-    docker exec -t happetrade-postgres-1 pg_dump \
+    docker exec -t happetrade-postgres pg_dump \
         -U "$DB_USER" \
         -d "$DB_NAME" \
         --clean \
@@ -141,7 +141,7 @@ echo -e "${YELLOW}Restoring database...${NC}"
 
 # Perform restore
 if command -v psql &> /dev/null; then
-    PGPASSWORD=${DB_PASSWORD:-postgres} psql \
+    PGPASSWORD=${DB_PASSWORD:-happetrade123} psql \
         -h "$DB_HOST" \
         -p "$DB_PORT" \
         -U "$DB_USER" \
@@ -152,7 +152,7 @@ if command -v psql &> /dev/null; then
     RESTORE_EXIT_CODE=$?
 else
     # Use Docker for restore
-    cat "$SQL_FILE" | docker exec -i happetrade-postgres-1 psql \
+    cat "$SQL_FILE" | docker exec -i happetrade-postgres psql \
         -U "$DB_USER" \
         -d "$DB_NAME" \
         > /dev/null 2>&1
