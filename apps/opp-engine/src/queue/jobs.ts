@@ -83,8 +83,8 @@ export class JobQueue {
     this.blofinClient = new BlofinClient({
       apiKey: config.blofin.apiKey,
       secretKey: config.blofin.secretKey,
-      passphrase: config.blofin.passphrase,
-      testnet: config.blofin.env === 'demo',
+      passphrase: config.blofin.passphrase || '',
+      environment: config.blofin.env === 'demo' ? 'demo' : 'prod',
     });
     this.opportunityGenerator = new OpportunityGenerator(this.blofinClient, this.prisma);
 
@@ -193,15 +193,74 @@ export class JobQueue {
       return { success: false, reason: 'No active policy' };
     }
 
-    // Get user's balance (mock for now, should call Blofin)
-    const balance = {
-      available: 10000, // Mock balance
-      total: 10000,
-      inOrders: 0,
-    };
+    // Get user's API keys for Blofin
+    const apiKey = await this.prisma.apiKey.findFirst({
+      where: {
+        userId,
+        exchange: 'BLOFIN',
+        isActive: true,
+        scope: 'TRADING',
+      },
+    });
+
+    if (!apiKey) {
+      logger.warn({ userId }, 'No active Blofin API key found');
+      return { success: false, reason: 'No active API key' };
+    }
+
+    // Get user's actual balance from Blofin
+    let balance;
+    try {
+      // Create a user-specific Blofin client
+      const userBlofinClient = new BlofinClient({
+        apiKey: apiKey.apiKey,
+        secretKey: apiKey.secretKey,
+        passphrase: apiKey.passphrase || '',
+        environment: apiKey.environment === 'DEMO' ? 'demo' : 'prod',
+      });
+
+      // Fetch account info
+      const accountInfo = await userBlofinClient.getAccountInfo();
+      
+      // Extract USDT balance from balances array
+      const usdtBalance = accountInfo.balances.find((b: any) => b.currency === 'USDT');
+      
+      if (!usdtBalance) {
+        logger.warn({ userId }, 'No USDT balance found');
+        return { success: false, reason: 'No USDT balance' };
+      }
+
+      balance = {
+        available: usdtBalance.available,
+        total: usdtBalance.total,
+        inOrders: usdtBalance.locked || 0,
+      };
+
+      logger.info({ userId, balance }, 'Fetched user balance from Blofin');
+    } catch (error) {
+      logger.error({ error, userId }, 'Failed to fetch balance from Blofin');
+      // Fallback to a conservative estimate or skip
+      return { success: false, reason: 'Failed to fetch balance' };
+    }
+
+    // Check minimum balance requirement
+    if (balance.available < 100) {
+      logger.info({ userId, available: balance.available }, 'Insufficient balance for trading');
+      return { success: false, reason: 'Insufficient balance' };
+    }
+
+    // Create opportunity generator with user's Blofin client
+    const userBlofinClient = new BlofinClient({
+      apiKey: apiKey.apiKey,
+      secretKey: apiKey.secretKey,
+      passphrase: apiKey.passphrase || '',
+      environment: apiKey.environment === 'DEMO' ? 'demo' : 'prod',
+    });
+    
+    const opportunityGenerator = new OpportunityGenerator(userBlofinClient, this.prisma);
 
     // Generate opportunities
-    const opportunities = await this.opportunityGenerator.scanForOpportunities(
+    const opportunities = await opportunityGenerator.scanForOpportunities(
       userId,
       policy as any, // Type conversion for RiskPolicy
       balance
@@ -229,9 +288,16 @@ export class JobQueue {
       });
     }
 
+    // Clean up
+    await opportunityGenerator.cleanup();
+
     return {
       success: true,
       opportunities: savedCards.length,
+      balance: {
+        available: balance.available,
+        total: balance.total,
+      },
     };
   }
 
@@ -296,7 +362,7 @@ export class JobQueue {
     });
 
     // Check each position
-    for (const card of activeCards) {
+    for (const _card of activeCards) {
       // TODO: Check position status via Blofin
       // Update trade card state if needed
       // Send alerts if SL/TP hit

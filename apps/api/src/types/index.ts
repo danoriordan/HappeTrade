@@ -1,22 +1,21 @@
-import { FastifyRequest, FastifyReply } from 'fastify';
+
+// Import necessary types
 import { PrismaClient } from '@prisma/client';
 import Redis from 'ioredis';
 
-// Extend Fastify types
+// Extend Fastify with custom properties
 declare module 'fastify' {
+  interface FastifyRequest {
+    apiKey?: AuthApiKey;
+    idempotencyKey?: string;
+  }
+  
   interface FastifyInstance {
     prisma: PrismaClient;
     redis: Redis;
-    authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
-    authenticateApiKey: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
-    authorize: (roles: string[]) => (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
-    ApiError: typeof ApiError;
-  }
-  
-  interface FastifyRequest {
-    user?: AuthUser;
-    apiKey?: AuthApiKey;
-    idempotencyKey?: string;
+    authenticate: (request: FastifyRequest) => Promise<void>;
+    authenticateApiKey: (request: FastifyRequest) => Promise<void>;
+    authorize: (roles: string[]) => (request: FastifyRequest) => Promise<void>;
   }
 }
 

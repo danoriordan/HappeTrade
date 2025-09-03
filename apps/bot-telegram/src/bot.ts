@@ -14,10 +14,12 @@ import { setupConversations } from './conversations/index.js'
 import { setupCallbacks } from './callbacks/index.js'
 import { setupMiddleware } from './middleware/index.js'
 import { setupWebhook } from './webhook.js'
+import { initPositionMonitor } from './services/position-monitor.js'
 
 export class TelegramBot {
   private bot: Bot<MyContext>
   private redis: Redis
+  private positionMonitor: any
   
   constructor() {
     this.bot = new Bot<MyContext>(config.BOT_TOKEN)
@@ -77,20 +79,43 @@ export class TelegramBot {
     setupConversations(this.bot)
     setupCallbacks(this.bot)
     
+    // Add debug logging for all updates
+    this.bot.use(async (ctx, next) => {
+      if (ctx.message?.text) {
+        logger.info({ 
+          text: ctx.message.text,
+          from: ctx.from?.id,
+          sessionUserId: ctx.session?.userId
+        }, 'Received command/message')
+      }
+      return next()
+    })
+    
     // Error boundary
     this.bot.catch((err) => {
-      logger.error('Bot error:', err)
+      logger.error({ 
+        error: err,
+        message: err.message,
+        stack: err.stack,
+        name: err.name,
+        ctx: err.ctx?.update
+      }, 'Bot error - detailed')
     })
   }
   
   async start(): Promise<void> {
     try {
+      // Initialize position monitor
+      this.positionMonitor = initPositionMonitor(this.bot)
+      logger.info('Position monitor initialized')
+      
       // Set bot commands
       await this.bot.api.setMyCommands([
         { command: 'start', description: 'Start using HappeTrade' },
         { command: 'connect', description: 'Connect exchange account' },
         { command: 'policy', description: 'Configure risk policy' },
         { command: 'status', description: 'View portfolio status' },
+        { command: 'setenv', description: 'Switch Demo/Production' },
         { command: 'opportunities', description: 'View trade opportunities' },
         { command: 'positions', description: 'Current positions' },
         { command: 'history', description: 'Trade history' },
@@ -117,7 +142,7 @@ export class TelegramBot {
       
       logger.info('Telegram bot is running')
     } catch (error) {
-      logger.error('Failed to start bot:', error)
+      logger.error({ error }, 'Failed to start bot')
       throw error
     }
   }

@@ -17,8 +17,12 @@ export class RegimeDetector {
       const candles = await this.fetchCandles(symbol, timeframe, this.lookbackPeriods.long);
 
       // Calculate indicators
+      if (candles.length === 0) {
+        throw new Error('No candle data available');
+      }
       const atr = this.calculateATR(candles, 14);
-      const atrPercent = (atr / candles[candles.length - 1].close) * 100;
+      const lastCandle = candles[candles.length - 1];
+      const atrPercent = lastCandle ? (atr / lastCandle.close) * 100 : 0;
       const sma20 = this.calculateSMA(candles.map(c => c.close), 20);
       const sma50 = this.calculateSMA(candles.map(c => c.close), 50);
       const adx = this.calculateADX(candles, 14);
@@ -26,8 +30,12 @@ export class RegimeDetector {
       const { support, resistance } = this.findSupportResistance(candles);
 
       // Determine regime
-      const currentPrice = candles[candles.length - 1].close;
-      const currentVolume = candles[candles.length - 1].volume;
+      const currentCandle = candles[candles.length - 1];
+      if (!currentCandle) {
+        throw new Error('No current candle data');
+      }
+      const currentPrice = currentCandle.close;
+      const currentVolume = currentCandle.volume;
       const priceAboveSMA20 = currentPrice > sma20;
       const priceAboveSMA50 = currentPrice > sma50;
       const trendStrength = adx.value;
@@ -94,31 +102,32 @@ export class RegimeDetector {
   }
 
   private async fetchCandles(symbol: string, timeframe: string, limit: number): Promise<Candle[]> {
-    const marketData = await this.blofinClient.rest.request('/api/v1/market/candles', {
+    // Use the public getKlines method
+    const klines = await this.blofinClient.getKlines(
       symbol,
-      bar: timeframe,
-      limit: limit.toString(),
-    });
+      timeframe,
+      undefined,
+      undefined,
+      limit
+    );
 
-    return marketData.data.map((candle: any) => ({
-      timestamp: parseInt(candle.ts),
-      open: parseFloat(candle.o),
-      high: parseFloat(candle.h),
-      low: parseFloat(candle.l),
-      close: parseFloat(candle.c),
-      volume: parseFloat(candle.vol),
+    return klines.map((kline) => ({
+      timestamp: kline.timestamp,
+      open: kline.open,
+      high: kline.high,
+      low: kline.low,
+      close: kline.close,
+      volume: kline.volume,
     }));
   }
 
   private async getFundingRate(symbol: string): Promise<number> {
     try {
-      const funding = await this.blofinClient.rest.request('/api/v1/market/funding', {
-        symbol,
-      });
-      return parseFloat(funding.data.fundingRate || '0');
+      const fundingRate = await this.blofinClient.getFundingRate(symbol);
+      return fundingRate;
     } catch (error) {
-      logger.warn({ error, symbol }, 'Failed to get funding rate');
-      return 0;
+      logger.error({ error, symbol }, 'Failed to fetch funding rate in regime detector');
+      return 0; // Default to 0 if unable to fetch
     }
   }
 
@@ -126,9 +135,14 @@ export class RegimeDetector {
     const trueRanges: number[] = [];
 
     for (let i = 1; i < candles.length; i++) {
-      const high = candles[i].high;
-      const low = candles[i].low;
-      const prevClose = candles[i - 1].close;
+      const current = candles[i];
+      const prev = candles[i - 1];
+      
+      if (!current || !prev) continue;
+      
+      const high = current.high;
+      const low = current.low;
+      const prevClose = prev.close;
 
       const tr = Math.max(
         high - low,
@@ -150,7 +164,10 @@ export class RegimeDetector {
     let ema = values.slice(0, period).reduce((sum, val) => sum + val, 0) / period;
 
     for (let i = period; i < values.length; i++) {
-      ema = (values[i] - ema) * multiplier + ema;
+      const value = values[i];
+      if (value !== undefined) {
+        ema = (value - ema) * multiplier + ema;
+      }
     }
 
     return ema;
@@ -168,12 +185,14 @@ export class RegimeDetector {
 
     for (let i = period; i < candles.length; i++) {
       const slice = candles.slice(i - period, i);
-      const upMoves = slice.map((c, idx) =>
-        idx > 0 ? Math.max(0, c.high - slice[idx - 1].high) : 0
-      );
-      const downMoves = slice.map((c, idx) =>
-        idx > 0 ? Math.max(0, slice[idx - 1].low - c.low) : 0
-      );
+      const upMoves = slice.map((c, idx) => {
+        const prev = slice[idx - 1];
+        return idx > 0 && c && prev ? Math.max(0, c.high - prev.high) : 0;
+      });
+      const downMoves = slice.map((c, idx) => {
+        const prev = slice[idx - 1];
+        return idx > 0 && c && prev ? Math.max(0, prev.low - c.low) : 0;
+      });
 
       const avgUp = upMoves.reduce((a, b) => a + b) / period;
       const avgDown = downMoves.reduce((a, b) => a + b) / period;
@@ -224,22 +243,25 @@ export class RegimeDetector {
     for (let i = lookback; i < candles.length - lookback; i++) {
       const slice = candles.slice(i - lookback, i + lookback + 1);
       const current = candles[i];
+      
+      if (!current) continue;
 
       // Check if local high
-      const isHigh = slice.every(c => c.high <= current.high);
+      const isHigh = slice.every(c => c && c.high <= current.high);
       if (isHigh) {
         pivots.push({ high: current.high, low: 0 });
       }
 
       // Check if local low
-      const isLow = slice.every(c => c.low >= current.low);
+      const isLow = slice.every(c => c && c.low >= current.low);
       if (isLow) {
         pivots.push({ high: 0, low: current.low });
       }
     }
 
     // Cluster nearby levels
-    const threshold = candles[candles.length - 1].close * 0.005; // 0.5% threshold
+    const lastCandle = candles[candles.length - 1];
+    const threshold = lastCandle ? lastCandle.close * 0.005 : 0; // 0.5% threshold
     const resistance: number[] = [];
     const support: number[] = [];
 

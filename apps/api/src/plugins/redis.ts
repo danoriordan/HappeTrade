@@ -4,11 +4,6 @@ import Redis from 'ioredis';
 import { getEnv } from '../config/env.js';
 import { logger } from '@happetrade/shared-utils';
 
-declare module 'fastify' {
-  interface FastifyInstance {
-    redis: Redis;
-  }
-}
 
 const redisPlugin: FastifyPluginAsync = async (fastify) => {
   const env = getEnv();
@@ -34,7 +29,7 @@ const redisPlugin: FastifyPluginAsync = async (fastify) => {
   });
 
   redis.on('error', (error) => {
-    logger.error('Redis error:', error);
+    logger.error({ error }, 'Redis error');
   });
 
   redis.on('close', () => {

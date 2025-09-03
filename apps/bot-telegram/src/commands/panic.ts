@@ -1,5 +1,4 @@
 import type { MyContext } from '../types.js'
-import { apiClient } from '../services/api-client.js'
 import { logger } from '@happetrade/shared-utils'
 
 export async function handlePanic(ctx: MyContext): Promise<void> {
@@ -35,9 +34,9 @@ export async function handlePanic(ctx: MyContext): Promise<void> {
     }
   )
   
-  logger.warn('Panic command initiated', { 
+  logger.warn({ 
     userId: ctx.session.userId, 
     telegramId: ctx.from?.id,
     confirmCode 
-  })
+  }, 'Panic command initiated')
 }

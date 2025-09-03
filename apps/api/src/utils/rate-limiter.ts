@@ -12,7 +12,7 @@ export interface RateLimitOptions {
 export class RateLimiter {
   constructor(
     private redis: Redis,
-    private options: RateLimitOptions
+    protected options: RateLimitOptions
   ) {}
 
   async consume(key: string, points: number = 1): Promise<{
@@ -50,7 +50,7 @@ export class RateLimiter {
     const oldest = results[2]?.[1] as string[] || [];
     
     const remaining = this.options.points - currentCount;
-    const resetAt = oldest.length > 0 
+    const resetAt = oldest.length > 0 && oldest[1]
       ? new Date(parseInt(oldest[1]) + window)
       : new Date(now + window);
 

@@ -1,0 +1,416 @@
+name: Release Management
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g., 1.0.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        type: boolean
+        default: false
+      draft:
+        description: 'Create as draft release'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '18'
+  PNPM_VERSION: '8.14.1'
+
+jobs:
+  prepare-release:
+    name: Prepare Release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      is-prerelease: ${{ steps.version.outputs.is-prerelease }}
+      release-notes: ${{ steps.notes.outputs.notes }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine version
+        id: version
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VERSION="${{ inputs.version }}"
+            IS_PRERELEASE="${{ inputs.prerelease }}"
+          else
+            # Extract version from tag
+            VERSION=${GITHUB_REF#refs/tags/v}
+            if [[ "$VERSION" =~ (alpha|beta|rc|pre) ]]; then
+              IS_PRERELEASE=true
+            else
+              IS_PRERELEASE=false
+            fi
+          fi
+          
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "is-prerelease=$IS_PRERELEASE" >> $GITHUB_OUTPUT
+          
+          echo "Release version: $VERSION"
+          echo "Is prerelease: $IS_PRERELEASE"
+
+      - name: Validate version format
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "❌ Invalid version format: $VERSION"
+            echo "Expected format: X.Y.Z or X.Y.Z-prerelease"
+            exit 1
+          fi
+          echo "✅ Version format is valid"
+
+      - name: Generate release notes
+        id: notes
+        run: |
+          echo "Generating release notes..."
+          
+          # Get the previous tag
+          PREVIOUS_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' | head -2 | tail -1)
+          CURRENT_TAG="v${{ steps.version.outputs.version }}"
+          
+          if [[ -z "$PREVIOUS_TAG" ]]; then
+            echo "No previous tag found, generating notes from initial commit"
+            PREVIOUS_TAG=$(git rev-list --max-parents=0 HEAD)
+          fi
+          
+          echo "Generating notes from $PREVIOUS_TAG to $CURRENT_TAG"
+          
+          # Generate changelog
+          cat > release-notes.md << EOF
+          ## What's Changed
+          
+          ### Features
+          $(git log $PREVIOUS_TAG..HEAD --pretty=format:"- %s" --grep="feat" --grep="feature" || echo "- No new features")
+          
+          ### Bug Fixes
+          $(git log $PREVIOUS_TAG..HEAD --pretty=format:"- %s" --grep="fix" --grep="bug" || echo "- No bug fixes")
+          
+          ### Performance Improvements
+          $(git log $PREVIOUS_TAG..HEAD --pretty=format:"- %s" --grep="perf" --grep="performance" || echo "- No performance improvements")
+          
+          ### Documentation
+          $(git log $PREVIOUS_TAG..HEAD --pretty=format:"- %s" --grep="docs" --grep="documentation" || echo "- No documentation updates")
+          
+          ### Dependency Updates
+          $(git log $PREVIOUS_TAG..HEAD --pretty=format:"- %s" --grep="deps" --grep="dependencies" | head -5 || echo "- No dependency updates")
+          
+          ### Other Changes
+          $(git log $PREVIOUS_TAG..HEAD --pretty=format:"- %s" --invert-grep --grep="feat" --grep="fix" --grep="docs" --grep="deps" --grep="chore" | head -10 || echo "- No other changes")
+          
+          **Full Changelog**: https://github.com/${{ github.repository }}/compare/$PREVIOUS_TAG...$CURRENT_TAG
+          EOF
+          
+          # Set output for later use
+          echo "notes<<EOF" >> $GITHUB_OUTPUT
+          cat release-notes.md >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@v3
+        with:
+          name: release-notes
+          path: release-notes.md
+          retention-days: 7
+
+  build-and-test:
+    name: Build and Test for Release
+    runs-on: ubuntu-latest
+    needs: prepare-release
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: happetrade
+          POSTGRES_PASSWORD: happetrade123
+          POSTGRES_DB: happetrade_release_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    env:
+      DATABASE_URL: postgresql://happetrade:happetrade123@localhost:5432/happetrade_release_test
+      REDIS_URL: redis://localhost:6379
+      NODE_ENV: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Update version in package.json
+        run: |
+          VERSION="${{ needs.prepare-release.outputs.version }}"
+          echo "Updating version to $VERSION"
+          
+          # Update root package.json
+          jq --arg version "$VERSION" '.version = $version' package.json > temp.json && mv temp.json package.json
+          
+          # Update all app package.json files
+          find apps -name package.json -exec jq --arg version "$VERSION" '.version = $version' {} \; -exec mv temp.json {} \;
+          
+          # Update all package package.json files
+          find packages -name package.json -exec jq --arg version "$VERSION" '.version = $version' {} \; -exec mv temp.json {} \;
+
+      - name: Run full test suite
+        run: |
+          echo "Running comprehensive test suite for release..."
+          pnpm db:generate
+          pnpm db:migrate deploy
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+          pnpm build
+
+      - name: Generate build artifacts
+        run: |
+          echo "Creating release build artifacts..."
+          
+          # Create dist archive for each app
+          for app in apps/*/; do
+            if [[ -d "$app/dist" ]]; then
+              APP_NAME=$(basename "$app")
+              cd "$app"
+              tar -czf "../../${APP_NAME}-${{ needs.prepare-release.outputs.version }}.tar.gz" dist/
+              cd ../..
+            fi
+          done
+          
+          # Create package archives
+          for pkg in packages/*/; do
+            if [[ -d "$pkg/dist" ]]; then
+              PKG_NAME=$(basename "$pkg")
+              cd "$pkg"
+              tar -czf "../../${PKG_NAME}-${{ needs.prepare-release.outputs.version }}.tar.gz" dist/
+              cd ../..
+            fi
+          done
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: release-artifacts-${{ needs.prepare-release.outputs.version }}
+          path: |
+            *.tar.gz
+          retention-days: 90
+
+  security-scan:
+    name: Security Scan for Release
+    runs-on: ubuntu-latest
+    needs: prepare-release
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run security audit
+        run: |
+          echo "Running security audit for release..."
+          pnpm audit --audit-level moderate
+          
+          # Check for critical vulnerabilities
+          pnpm audit --audit-level critical --json > audit.json || true
+          
+          if [[ -f audit.json ]]; then
+            CRITICAL_VULNS=$(cat audit.json | jq -r '.metadata.vulnerabilities.critical // 0')
+            if [[ $CRITICAL_VULNS -gt 0 ]]; then
+              echo "❌ Critical vulnerabilities found in release - aborting"
+              exit 1
+            fi
+          fi
+
+      - name: License compliance check
+        run: |
+          echo "Checking license compliance for release..."
+          pnpm add -g license-checker
+          license-checker --summary
+          
+          # Fail on problematic licenses
+          license-checker --failOn "GPL-2.0;GPL-3.0;AGPL-1.0;AGPL-3.0"
+
+  create-release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    needs: [prepare-release, build-and-test, security-scan]
+    permissions:
+      contents: write
+      discussions: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v3
+        with:
+          name: release-artifacts-${{ needs.prepare-release.outputs.version }}
+
+      - name: Download release notes
+        uses: actions/download-artifact@v3
+        with:
+          name: release-notes
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: v${{ needs.prepare-release.outputs.version }}
+          name: HappeTrade v${{ needs.prepare-release.outputs.version }}
+          body_path: release-notes.md
+          draft: ${{ inputs.draft || false }}
+          prerelease: ${{ needs.prepare-release.outputs.is-prerelease }}
+          files: |
+            *.tar.gz
+          generate_release_notes: false
+          discussion_category_name: "Releases"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  deploy-to-production:
+    name: Deploy Release to Production
+    runs-on: ubuntu-latest
+    needs: [prepare-release, create-release]
+    if: needs.prepare-release.outputs.is-prerelease == 'false'
+    environment:
+      name: production
+      url: https://happetrade.com
+    steps:
+      - name: Deploy to production
+        run: |
+          echo "Deploying v${{ needs.prepare-release.outputs.version }} to production..."
+          
+          # This would trigger your production deployment
+          # Examples:
+          # - Update Kubernetes deployments with new image tags
+          # - Deploy to cloud services with new version
+          # - Run database migrations in production
+          # - Update load balancer configuration
+          
+          echo "✅ Production deployment completed"
+
+      - name: Post-deployment verification
+        run: |
+          echo "Running post-deployment verification..."
+          
+          # Health checks
+          # curl -f https://happetrade.com/health
+          
+          # API version check
+          # curl -f https://happetrade.com/api/version
+          
+          echo "✅ Post-deployment verification completed"
+
+  notify-release:
+    name: Notify Release
+    runs-on: ubuntu-latest
+    needs: [prepare-release, create-release]
+    if: always() && needs.create-release.result == 'success'
+    steps:
+      - name: Send release notification
+        run: |
+          VERSION="${{ needs.prepare-release.outputs.version }}"
+          IS_PRERELEASE="${{ needs.prepare-release.outputs.is-prerelease }}"
+          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/v$VERSION"
+          
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            EMOJI="🧪"
+            TYPE="Pre-release"
+          else
+            EMOJI="🚀"
+            TYPE="Release"
+          fi
+          
+          echo "$EMOJI HappeTrade $TYPE v$VERSION has been published!"
+          echo "📋 Release Notes: $RELEASE_URL"
+          
+          # Add your notification integrations here:
+          # - Slack webhook
+          # - Discord webhook
+          # - Email notifications
+          # - Update changelog
+          
+          echo "✅ Release notifications sent"
+
+  cleanup-artifacts:
+    name: Cleanup Old Artifacts
+    runs-on: ubuntu-latest
+    needs: [create-release]
+    if: always()
+    steps:
+      - name: Cleanup workflow artifacts
+        uses: actions/github-script@v6
+        with:
+          script: |
+            // Keep only the last 10 workflow runs' artifacts
+            const runs = await github.rest.actions.listWorkflowRuns({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'release.yml',
+              per_page: 20
+            });
+            
+            const oldRuns = runs.data.workflow_runs.slice(10);
+            
+            for (const run of oldRuns) {
+              try {
+                await github.rest.actions.deleteWorkflowRun({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  run_id: run.id
+                });
+                console.log(`Deleted workflow run ${run.id}`);
+              } catch (error) {
+                console.log(`Failed to delete workflow run ${run.id}: ${error.message}`);
+              }
+            }

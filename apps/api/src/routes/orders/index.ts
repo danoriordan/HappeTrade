@@ -15,6 +15,13 @@ const createOrderSchema = z.object({
   clientOrderId: z.string().optional(),
 });
 
+const panicSchema = z.object({
+  reason: z.string().min(1).max(500),
+  confirmationCode: z.string().optional(),
+  closePositions: z.boolean().default(true),
+  cancelOrders: z.boolean().default(true),
+});
+
 export const orderRoutes: FastifyPluginAsync = async (fastify) => {
   // List orders
   fastify.get('/', {
@@ -77,10 +84,11 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { tradeCardId, symbol, side, status, limit = 10, offset = 0 } = request.query as any;
 
-    const where: any = { userId: request.user!.id };
+    const user = request.user as any;
+    const where: any = { userId: user.id };
     if (tradeCardId) where.tradeCardId = tradeCardId;
     if (symbol) where.symbol = symbol;
     if (side) where.side = side;
@@ -95,7 +103,7 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
         select: {
           id: true,
           tradeCardId: true,
-          orderId: true,
+          exchangeOrderId: true,
           clientOrderId: true,
           symbol: true,
           side: true,
@@ -103,9 +111,8 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
           price: true,
           quantity: true,
           filledQuantity: true,
-          avgFillPrice: true,
+          averagePrice: true,
           status: true,
-          timeInForce: true,
           createdAt: true,
           updatedAt: true,
         },
@@ -150,23 +157,21 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { id } = request.params as { id: string };
 
     const order = await fastify.prisma.order.findFirst({
       where: {
         id,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
       },
       include: {
-        fills: {
+        tradeCard: {
           select: {
             id: true,
-            price: true,
-            quantity: true,
-            fee: true,
-            feeCurrency: true,
-            filledAt: true,
+            symbol: true,
+            playbook: true,
+            state: true,
           },
         },
       },
@@ -223,8 +228,8 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
     const tradeCard = await fastify.prisma.tradeCard.findFirst({
       where: {
         id: body.tradeCardId,
-        userId: request.user!.id,
-        state: { in: ['approved', 'executing'] },
+        userId: (request.user as any).id,
+        state: { in: ['APPROVED', 'EXECUTING'] },
       },
     });
 
@@ -239,19 +244,16 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
     const order = await fastify.prisma.order.create({
       data: {
         id: clientOrderId,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         tradeCardId: body.tradeCardId,
         symbol: body.symbol,
-        side: body.side,
-        type: body.type,
+        side: body.side === 'buy' ? 'BUY' as const : 'SELL' as const,
+        type: body.type === 'market' ? 'MARKET' as const : body.type === 'limit' ? 'LIMIT' as const : body.type === 'stop' ? 'STOP_LOSS' as const : 'TAKE_PROFIT' as const,
         price: body.price || 0,
-        stopPrice: body.stopPrice,
         quantity: body.quantity,
-        timeInForce: body.timeInForce,
         clientOrderId,
-        status: 'pending',
+        status: 'PENDING' as const,
         filledQuantity: 0,
-        avgFillPrice: 0,
       },
     });
 
@@ -259,7 +261,7 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         action: 'ORDER_CREATED',
         entity: 'order',
         entityId: order.id,
@@ -274,7 +276,7 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
       'orders:submit',
       JSON.stringify({
         orderId: order.id,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         ...body,
       })
     );
@@ -311,14 +313,14 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { id } = request.params as { id: string };
 
     const order = await fastify.prisma.order.findFirst({
       where: {
         id,
-        userId: request.user!.id,
-        status: { in: ['pending', 'open', 'partially_filled'] },
+        userId: (request.user as any).id,
+        status: { in: ['PENDING', 'SUBMITTED', 'PARTIALLY_FILLED'] },
       },
     });
 
@@ -330,8 +332,7 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
     const updated = await fastify.prisma.order.update({
       where: { id },
       data: {
-        status: 'cancelled',
-        cancelledAt: new Date(),
+        status: 'CANCELLED' as const,
       },
     });
 
@@ -339,7 +340,7 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         action: 'ORDER_CANCELLED',
         entity: 'order',
         entityId: id,
@@ -353,8 +354,8 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
       'orders:cancel',
       JSON.stringify({
         orderId: order.id,
-        exchangeOrderId: order.orderId,
-        userId: request.user!.id,
+        exchangeOrderId: order.exchangeOrderId,
+        userId: (request.user as any).id,
       })
     );
 
@@ -413,8 +414,9 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
-    const userId = request.user!.id;
+  }, async (request) => {
+    const user = request.user as any;
+    const userId = user.id;
 
     const [
       total,
@@ -442,7 +444,7 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
         },
       }),
       fastify.prisma.order.aggregate({
-        where: { userId, status: 'filled' },
+        where: { userId, status: 'FILLED' },
         _count: true,
       }),
     ]);
@@ -457,16 +459,16 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
       return acc;
     }, {} as Record<string, number>);
 
-    const fillRate = total > 0 ? (fillData._count / total) * 100 : 0;
+    const fillRate = total > 0 ? ((fillData._count || 0) / total) * 100 : 0;
 
     // Calculate volume by side
     const buyVolume = await fastify.prisma.order.aggregate({
-      where: { userId, side: 'buy' },
+      where: { userId, side: 'BUY' },
       _sum: { filledQuantity: true },
     });
 
     const sellVolume = await fastify.prisma.order.aggregate({
-      where: { userId, side: 'sell' },
+      where: { userId, side: 'SELL' },
       _sum: { filledQuantity: true },
     });
 
@@ -492,6 +494,226 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
           sell: sellVolume._sum.filledQuantity || 0,
         },
         fillRate: Math.round(fillRate * 100) / 100,
+      },
+    };
+  });
+
+  // Panic endpoint - emergency close all positions and cancel all orders
+  fastify.post('/panic', {
+    schema: {
+      tags: ['orders'],
+      summary: 'Emergency close all positions and cancel all orders',
+      security: [{ bearerAuth: [] }],
+      body: {
+        type: 'object',
+        properties: {
+          reason: { 
+            type: 'string',
+            minLength: 1,
+            maxLength: 500,
+            description: 'Reason for panic action',
+          },
+          confirmationCode: { 
+            type: 'string',
+            description: 'Required confirmation code for panic action',
+          },
+          closePositions: { 
+            type: 'boolean',
+            default: true,
+            description: 'Whether to close all open positions',
+          },
+          cancelOrders: { 
+            type: 'boolean',
+            default: true,
+            description: 'Whether to cancel all open orders',
+          },
+        },
+        required: ['reason'],
+      },
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            data: {
+              type: 'object',
+              properties: {
+                jobId: { type: 'string' },
+                message: { type: 'string' },
+                actions: {
+                  type: 'object',
+                  properties: {
+                    cancelOrders: { type: 'boolean' },
+                    closePositions: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    preHandler: [fastify.authenticate],
+  }, async (request) => {
+    const body = panicSchema.parse(request.body);
+    const user = request.user as any;
+
+    // TODO: Verify confirmation code for panic action
+    // This could be a special code sent via SMS/email or a pre-configured panic code
+    
+    // Queue the panic job with highest priority
+    const jobId = await fastify.executionQueue.addPanicCloseAll({
+      userId: user.id,
+      reason: body.reason,
+      closePositions: body.closePositions,
+      cancelOrders: body.cancelOrders,
+    });
+
+    // Update all active trade cards to cancelled
+    await fastify.prisma.tradeCard.updateMany({
+      where: {
+        userId: user.id,
+        state: { in: ['APPROVED', 'EXECUTING'] },
+      },
+      data: {
+        state: 'CANCELLED',
+        rejectionReason: `Panic: ${body.reason}`,
+      },
+    });
+
+    // Update all pending/open orders to cancelled
+    if (body.cancelOrders) {
+      await fastify.prisma.order.updateMany({
+        where: {
+          userId: user.id,
+          status: { in: ['PENDING', 'SUBMITTED', 'PARTIALLY_FILLED'] },
+        },
+        data: {
+          status: 'CANCELLED',
+        },
+      });
+    }
+
+    // Create audit log for panic action
+    await fastify.prisma.audit.create({
+      data: {
+        id: `aud_${nanoid()}`,
+        userId: user.id,
+        action: 'PANIC_CLOSE_ALL',
+        entity: 'system',
+        metadata: {
+          reason: body.reason,
+          jobId,
+          closePositions: body.closePositions,
+          cancelOrders: body.cancelOrders,
+        },
+        ipAddress: request.ip,
+        userAgent: request.headers['user-agent'],
+      },
+    });
+
+    // Send alert notification (if configured)
+    // TODO: Send SMS/email/Telegram alert about panic action
+
+    return {
+      success: true,
+      data: {
+        jobId,
+        message: 'Emergency panic action initiated',
+        actions: {
+          cancelOrders: body.cancelOrders,
+          closePositions: body.closePositions,
+        },
+      },
+    };
+  });
+
+  // Cancel all orders for a specific symbol
+  fastify.post('/cancel-all', {
+    schema: {
+      tags: ['orders'],
+      summary: 'Cancel all orders for a specific symbol',
+      security: [{ bearerAuth: [] }],
+      body: {
+        type: 'object',
+        properties: {
+          symbol: { 
+            type: 'string',
+            description: 'Symbol to cancel orders for (optional, cancels all if not provided)',
+          },
+          side: { 
+            type: 'string',
+            enum: ['buy', 'sell'],
+            description: 'Side to cancel orders for (optional)',
+          },
+        },
+      },
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            data: {
+              type: 'object',
+              properties: {
+                jobId: { type: 'string' },
+                cancelledCount: { type: 'integer' },
+              },
+            },
+          },
+        },
+      },
+    },
+    preHandler: [fastify.authenticate],
+  }, async (request) => {
+    const { symbol, side } = request.body as { symbol?: string; side?: 'buy' | 'sell' };
+    const user = request.user as any;
+
+    // Queue the cancel all orders job
+    const jobId = await fastify.executionQueue.addCancelAllOrders({
+      userId: user.id,
+      symbol,
+      side,
+    });
+
+    // Update orders in database
+    const where: any = {
+      userId: user.id,
+      status: { in: ['PENDING', 'SUBMITTED', 'PARTIALLY_FILLED'] },
+    };
+    if (symbol) where.symbol = symbol;
+    if (side) where.side = side === 'buy' ? 'BUY' : 'SELL';
+
+    const result = await fastify.prisma.order.updateMany({
+      where,
+      data: {
+        status: 'CANCELLED',
+      },
+    });
+
+    // Audit log
+    await fastify.prisma.audit.create({
+      data: {
+        id: `aud_${nanoid()}`,
+        userId: user.id,
+        action: 'CANCEL_ALL_ORDERS',
+        entity: 'order',
+        metadata: {
+          symbol,
+          side,
+          cancelledCount: result.count,
+          jobId,
+        },
+        ipAddress: request.ip,
+        userAgent: request.headers['user-agent'],
+      },
+    });
+
+    return {
+      success: true,
+      data: {
+        jobId,
+        cancelledCount: result.count,
       },
     };
   });

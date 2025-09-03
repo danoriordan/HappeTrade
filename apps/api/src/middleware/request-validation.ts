@@ -1,4 +1,4 @@
-import { FastifyRequest, FastifyReply } from 'fastify';
+import { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ApiError } from '../plugins/error-handler.js';
 
@@ -8,7 +8,7 @@ export function validateRequest(schema: {
   params?: z.ZodSchema;
   headers?: z.ZodSchema;
 }) {
-  return async (request: FastifyRequest, reply: FastifyReply) => {
+  return async (request: FastifyRequest) => {
     try {
       if (schema.body) {
         request.body = schema.body.parse(request.body);

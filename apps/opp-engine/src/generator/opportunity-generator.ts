@@ -1,8 +1,7 @@
 import { PrismaClient, TradeCardState, Playbook } from '@prisma/client';
 import { BlofinClient } from '@happetrade/adapters-blofin';
-import { RiskPolicy } from '@happetrade/core-policy';
 import { logger } from '@happetrade/shared-utils';
-import { CreateTradeCard } from '@happetrade/shared-schemas';
+import { CreateTradeCard, Policy } from '@happetrade/shared-schemas';
 import { RegimeDetector } from '../analyzers/regime-detector';
 import { NeutralGridStrategy } from '../strategies/neutral-grid';
 import { MomentumStrategy } from '../strategies/momentum';
@@ -13,14 +12,6 @@ interface Balance {
   available: number;
   total: number;
   inOrders: number;
-}
-
-interface OpportunityFilters {
-  minVolume24h: number;
-  maxSpreadBps: number;
-  allowedSymbols?: string[];
-  blockedSymbols?: string[];
-  minLiquidity: number;
 }
 
 export class OpportunityGenerator {
@@ -41,7 +32,7 @@ export class OpportunityGenerator {
 
   async scanForOpportunities(
     userId: string,
-    policy: RiskPolicy,
+    policy: Policy,
     balance: Balance
   ): Promise<CreateTradeCard[]> {
     const opportunities: CreateTradeCard[] = [];
@@ -83,7 +74,7 @@ export class OpportunityGenerator {
   private async analyzeSymbol(
     symbol: string,
     userId: string,
-    policy: RiskPolicy,
+    policy: Policy,
     balance: Balance
   ): Promise<CreateTradeCard | null> {
     try {
@@ -146,10 +137,11 @@ export class OpportunityGenerator {
       }
 
       // Get ticker info
-      const ticker = await this.blofinClient.rest.getTicker(symbol);
-      const volume24h = parseFloat(ticker.volCcy24h || '0');
-      const spread = Math.abs(parseFloat(ticker.askPx) - parseFloat(ticker.bidPx));
-      const midPrice = (parseFloat(ticker.askPx) + parseFloat(ticker.bidPx)) / 2;
+      const marketData = await this.blofinClient.getMarketData(symbol);
+      const ticker = marketData.ticker;
+      const volume24h = ticker.volume24h;
+      const spread = Math.abs(ticker.askPrice - ticker.bidPrice);
+      const midPrice = (ticker.askPrice + ticker.bidPrice) / 2;
       const spreadBps = (spread / midPrice) * 10000;
 
       // Check volume
@@ -171,7 +163,7 @@ export class OpportunityGenerator {
     }
   }
 
-  private async getEligibleSymbols(policy: RiskPolicy): Promise<string[]> {
+  private async getEligibleSymbols(_policy: Policy): Promise<string[]> {
     // Start with configured symbols
     let symbols = [...config.engine.symbols];
 
@@ -186,9 +178,13 @@ export class OpportunityGenerator {
     symbol: string,
     regime: MarketRegime,
     balance: Balance,
-    policy: RiskPolicy,
+    policy: Policy,
     userId: string
   ): Promise<CreateTradeCard | null> {
+    // Get current market price
+    const marketData = await this.blofinClient.getMarketData(symbol);
+    const currentPrice = marketData.ticker.lastPrice;
+    
     // Calculate investment size
     const maxInvestment = balance.available * policy.perTradeCapPct;
 
@@ -231,14 +227,15 @@ export class OpportunityGenerator {
         tp: gridPlan.parameters.takeProfit,
       },
       rationale: {
-        regime: regime.type.toLowerCase(),
+        regime: regime.type.toLowerCase() as 'trending' | 'sideways' | 'volatile',
         atr: regime.metrics.atr,
         funding,
-        volume24h: undefined,
+        volume24h: marketData.ticker.volume24h,
         signals: [
           `Market regime: ${regime.type}`,
           `Confidence: ${(regime.confidence * 100).toFixed(0)}%`,
           regime.recommendation,
+          `Current price: ${currentPrice}`,
         ],
       },
       estimates: {
@@ -256,9 +253,13 @@ export class OpportunityGenerator {
     symbol: string,
     regime: MarketRegime,
     balance: Balance,
-    policy: RiskPolicy,
+    policy: Policy,
     userId: string
   ): Promise<CreateTradeCard | null> {
+    // Get current market price
+    const marketData = await this.blofinClient.getMarketData(symbol);
+    const currentPrice = marketData.ticker.lastPrice;
+    
     const signal = await this.momentumStrategy.detectMomentum(symbol, regime);
 
     if (!signal || signal.confidence < 0.7) {
@@ -304,11 +305,11 @@ export class OpportunityGenerator {
         })),
       },
       rationale: {
-        regime: regime.type.toLowerCase(),
+        regime: regime.type.toLowerCase() as 'trending' | 'sideways' | 'volatile',
         atr: regime.metrics.atr,
         funding: await this.getFundingRate(symbol),
-        volume24h: undefined,
-        signals: signal.rationale,
+        volume24h: marketData.ticker.volume24h,
+        signals: [...signal.rationale, `Current price: ${currentPrice}`],
       },
       estimates: {
         perGridNetPct: undefined,
@@ -323,17 +324,15 @@ export class OpportunityGenerator {
 
   private async getFundingRate(symbol: string): Promise<number> {
     try {
-      const funding = await this.blofinClient.rest.request('/api/v1/market/funding', {
-        symbol,
-      });
-      return parseFloat(funding.data.fundingRate || '0');
+      const fundingRate = await this.blofinClient.getFundingRate(symbol);
+      return fundingRate;
     } catch (error) {
-      logger.warn({ error, symbol }, 'Failed to get funding rate');
-      return 0;
+      logger.error({ error, symbol }, 'Failed to fetch funding rate');
+      return 0; // Default to 0 if unable to fetch
     }
   }
 
-  private rankOpportunities(opportunities: CreateTradeCard[], policy: RiskPolicy): CreateTradeCard[] {
+  private rankOpportunities(opportunities: CreateTradeCard[], policy: Policy): CreateTradeCard[] {
     return opportunities.sort((a, b) => {
       // Scoring factors
       let scoreA = 0,

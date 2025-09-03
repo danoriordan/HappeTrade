@@ -17,7 +17,7 @@ export const healthRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
     },
-  }, async (request, reply) => {
+  }, async () => {
     return {
       status: 'healthy',
       timestamp: new Date().toISOString(),
@@ -46,7 +46,7 @@ export const healthRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
     },
-  }, async (request, reply) => {
+  }, async (_request, reply) => {
     let databaseHealthy = false;
     let redisHealthy = false;
 
@@ -54,14 +54,14 @@ export const healthRoutes: FastifyPluginAsync = async (fastify) => {
       await fastify.prisma.$queryRaw`SELECT 1`;
       databaseHealthy = true;
     } catch (error) {
-      fastify.log.error('Database health check failed:', error);
+      fastify.log.error({ error }, 'Database health check failed');
     }
 
     try {
       await fastify.redis.ping();
       redisHealthy = true;
     } catch (error) {
-      fastify.log.error('Redis health check failed:', error);
+      fastify.log.error({ error }, 'Redis health check failed');
     }
 
     const isReady = databaseHealthy && redisHealthy;
@@ -91,7 +91,7 @@ export const healthRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
     },
-  }, async (request, reply) => {
+  }, async () => {
     return { status: 'alive' };
   });
 };

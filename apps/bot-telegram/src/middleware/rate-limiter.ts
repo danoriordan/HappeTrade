@@ -14,13 +14,19 @@ export async function rateLimiter(ctx: MyContext, next: NextFunction): Promise<v
   const now = new Date()
   const maxRequests = ctx.config.MAX_REQUESTS_PER_MINUTE
   
+  // Parse resetAt as Date if it's a string (from Redis)
+  let resetAt: Date | null = null
+  if (ctx.session.rateLimit?.resetAt) {
+    resetAt = new Date(ctx.session.rateLimit.resetAt)
+  }
+  
   // Initialize or check rate limit
-  if (!ctx.session.rateLimit) {
+  if (!ctx.session.rateLimit || !resetAt) {
     ctx.session.rateLimit = {
       count: 1,
       resetAt: new Date(now.getTime() + 60000) // 1 minute from now
     }
-  } else if (ctx.session.rateLimit.resetAt < now) {
+  } else if (resetAt < now) {
     // Reset the counter
     ctx.session.rateLimit = {
       count: 1,
@@ -31,13 +37,13 @@ export async function rateLimiter(ctx: MyContext, next: NextFunction): Promise<v
     ctx.session.rateLimit.count++
     
     if (ctx.session.rateLimit.count > maxRequests) {
-      const waitTime = Math.ceil((ctx.session.rateLimit.resetAt.getTime() - now.getTime()) / 1000)
+      const waitTime = Math.ceil((resetAt.getTime() - now.getTime()) / 1000)
       
-      logger.warn('Rate limit exceeded', {
+      logger.warn({
         userId: ctx.from.id,
         count: ctx.session.rateLimit.count,
         waitTime
-      })
+      }, 'Rate limit exceeded')
       
       await ctx.reply(
         `Rate limit exceeded. Please wait ${waitTime} seconds before trying again.`,

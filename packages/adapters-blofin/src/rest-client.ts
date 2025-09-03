@@ -1,6 +1,6 @@
 import axios, { AxiosInstance } from 'axios';
+import * as crypto from 'crypto';
 import {
-  generateHmacSignature,
   generateTimestamp,
   ExchangeError,
   createLogger,
@@ -18,14 +18,16 @@ import {
   BlofinOrderBook,
   BlofinTrade,
   BlofinKline,
-  BlofinSymbolFilter
-} from './types';
+  BlofinSymbolFilter,
+  BlofinFundingRate
+} from './types.js';
 import {
   BLOFIN_ENDPOINTS,
   BLOFIN_API_VERSION,
   BLOFIN_REST_ENDPOINTS,
+  BLOFIN_PUBLIC_ENDPOINTS,
   BLOFIN_DEFAULT_SETTINGS
-} from './constants';
+} from './constants.js';
 
 const logger = createLogger('BlofinRestClient');
 
@@ -59,21 +61,37 @@ export class BlofinRestClient {
   }
 
   /**
-   * Sign request with HMAC
+   * Check if endpoint is public (doesn't require authentication)
+   */
+  private isPublicEndpoint(path: string): boolean {
+    return BLOFIN_PUBLIC_ENDPOINTS.some(publicPath => path.includes(publicPath));
+  }
+
+  /**
+   * Sign request with HMAC (only for private endpoints)
    */
   private signRequest(config: any): any {
-    const timestamp = generateTimestamp();
-    const method = config.method?.toUpperCase() || 'GET';
     const path = config.url || '';
     
-    // Build sign string
-    const params = config.params || {};
-    const body = config.data ? JSON.stringify(config.data) : '';
-    const queryString = new URLSearchParams(params).toString();
-    const signString = `${timestamp}${method}${path}${queryString}${body}`;
+    // Skip authentication for public endpoints
+    if (this.isPublicEndpoint(path)) {
+      logger.debug({ path }, 'Skipping authentication for public endpoint');
+      return config;
+    }
     
-    // Generate signature
-    const signature = generateHmacSignature(this.config.secretKey, signString);
+    const timestamp = generateTimestamp();
+    const nonce = crypto.randomUUID();
+    const method = config.method?.toUpperCase() || 'GET';
+    
+    // Build sign string according to Blofin specification
+    // Format: path + method + timestamp + nonce + body
+    const body = config.data ? JSON.stringify(config.data) : '';
+    const signString = `${path}${method}${timestamp}${nonce}${body}`;
+    
+    // Generate signature using Blofin's specific format
+    const signature = this.generateBlofinSignature(this.config.secretKey, signString);
+    
+    logger.debug({ path, method }, 'Signing private endpoint request');
     
     // Add headers
     config.headers = {
@@ -81,10 +99,28 @@ export class BlofinRestClient {
       'ACCESS-KEY': this.config.apiKey,
       'ACCESS-SIGN': signature,
       'ACCESS-TIMESTAMP': timestamp,
+      'ACCESS-NONCE': nonce,
       'ACCESS-PASSPHRASE': this.config.passphrase
     };
     
     return config;
+  }
+
+  /**
+   * Generate Blofin-specific HMAC signature
+   */
+  private generateBlofinSignature(secretKey: string, signString: string): string {
+    // Generate HMAC-SHA256 with the secret key to get hex string
+    const hexSignature = crypto
+      .createHmac('sha256', secretKey)
+      .update(signString)
+      .digest('hex');
+    
+    // IMPORTANT: Blofin expects the hex string to be encoded as UTF-8 bytes, then base64
+    // This matches their Python example: base64.b64encode(hex_signature.encode())
+    const base64Signature = Buffer.from(hexSignature, 'utf8').toString('base64');
+    
+    return base64Signature;
   }
 
   /**
@@ -391,6 +427,25 @@ export class BlofinRestClient {
   }
 
   /**
+   * Get instruments (public endpoint)
+   */
+  async getInstruments(instType?: string, instId?: string): Promise<any[]> {
+    const params: any = {};
+    if (instType) params.instType = instType;
+    if (instId) params.instId = instId;
+
+    const response = await retry(
+      () => this.client.get<BlofinApiResponse<any[]>>(
+        BLOFIN_REST_ENDPOINTS.instruments,
+        { params }
+      ),
+      { maxAttempts: BLOFIN_DEFAULT_SETTINGS.maxRetries }
+    );
+    
+    return response.data.data;
+  }
+
+  /**
    * Get trade history
    */
   async getTradeHistory(
@@ -410,6 +465,21 @@ export class BlofinRestClient {
       () => this.client.get<BlofinApiResponse<BlofinTrade[]>>(
         BLOFIN_REST_ENDPOINTS.tradeHistory,
         { params }
+      ),
+      { maxAttempts: BLOFIN_DEFAULT_SETTINGS.maxRetries }
+    );
+    
+    return response.data.data;
+  }
+
+  /**
+   * Get funding rate for a symbol
+   */
+  async getFundingRate(symbol: string): Promise<BlofinFundingRate> {
+    const response = await retry(
+      () => this.client.get<BlofinApiResponse<BlofinFundingRate>>(
+        BLOFIN_REST_ENDPOINTS.fundingRate,
+        { params: { symbol } }
       ),
       { maxAttempts: BLOFIN_DEFAULT_SETTINGS.maxRetries }
     );

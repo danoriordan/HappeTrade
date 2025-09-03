@@ -10,12 +10,18 @@ export interface SessionData {
   username?: string
   currentTradeCard?: string
   approvalFlow?: ApprovalFlowState
+  executionJobId?: string
+  executingTradeCardId?: string
   settings: UserSettings
   lastActivity: Date
   rateLimit?: {
     count: number
     resetAt: Date
   }
+  expectingProdConfirmation?: boolean
+  expectingTradeAmount?: string
+  awaitingGraduationConfirm?: boolean
+  authToken?: string
 }
 
 export interface UserSettings {

@@ -1,12 +1,14 @@
 import { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
 import { nanoid } from 'nanoid';
 import { ApiError } from '../../plugins/error-handler.js';
-import { PolicySchema } from '@happetrade/shared-schemas';
+import { UpdatePolicySchema } from '@happetrade/shared-schemas';
+import { adminPolicyRoutes } from './admin.js';
 
-const updatePolicySchema = PolicySchema.partial();
+const updatePolicySchema = UpdatePolicySchema;
 
 export const policyRoutes: FastifyPluginAsync = async (fastify) => {
+  // Register admin routes first (they include GET / which lists all policies)
+  await fastify.register(adminPolicyRoutes);
   // Get user's policy
   fastify.get('/me', {
     schema: {
@@ -43,9 +45,9 @@ export const policyRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const policy = await fastify.prisma.policy.findFirst({
-      where: { userId: request.user!.id },
+      where: { userId: (request.user as any).id },
     });
 
     if (!policy) {
@@ -94,12 +96,12 @@ export const policyRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const body = updatePolicySchema.parse(request.body);
 
     // Get existing policy
     const existingPolicy = await fastify.prisma.policy.findFirst({
-      where: { userId: request.user!.id },
+      where: { userId: (request.user as any).id },
     });
 
     if (!existingPolicy) {
@@ -116,7 +118,7 @@ export const policyRoutes: FastifyPluginAsync = async (fastify) => {
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         action: 'POLICY_UPDATED',
         entity: 'policy',
         entityId: policy.id,
@@ -125,49 +127,6 @@ export const policyRoutes: FastifyPluginAsync = async (fastify) => {
         userAgent: request.headers['user-agent'],
       },
     });
-
-    return {
-      success: true,
-      data: policy,
-    };
-  });
-
-  // Get policy by user ID (admin only)
-  fastify.get('/:userId', {
-    schema: {
-      tags: ['policies'],
-      summary: 'Get user policy by user ID (admin only)',
-      security: [{ bearerAuth: [] }],
-      params: {
-        type: 'object',
-        properties: {
-          userId: { type: 'string' },
-        },
-        required: ['userId'],
-      },
-      response: {
-        200: {
-          type: 'object',
-          properties: {
-            success: { type: 'boolean' },
-            data: {
-              type: 'object',
-            },
-          },
-        },
-      },
-    },
-    preHandler: [fastify.authenticate, fastify.authorize(['admin'])],
-  }, async (request, reply) => {
-    const { userId } = request.params as { userId: string };
-
-    const policy = await fastify.prisma.policy.findFirst({
-      where: { userId },
-    });
-
-    if (!policy) {
-      throw new ApiError(404, 'POLICY_NOT_FOUND', 'Policy not found');
-    }
 
     return {
       success: true,
@@ -194,9 +153,9 @@ export const policyRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const existingPolicy = await fastify.prisma.policy.findFirst({
-      where: { userId: request.user!.id },
+      where: { userId: (request.user as any).id },
     });
 
     if (!existingPolicy) {
@@ -205,11 +164,11 @@ export const policyRoutes: FastifyPluginAsync = async (fastify) => {
 
     // Reset to default values
     const defaultPolicy = {
-      riskLevel: 'low' as const,
+      riskLevel: 'LOW' as const,
       dailyLossLimitPct: 0.02,
       perTradeCapPct: 0.02,
       maxLeverage: 2,
-      allowedPlaybooks: ['neutral_grid'],
+      allowedPlaybooks: ['NEUTRAL_GRID'],
       makerBias: true,
       fundingCeilingBp: 8,
       slippageBps: 10,
@@ -218,14 +177,19 @@ export const policyRoutes: FastifyPluginAsync = async (fastify) => {
 
     const policy = await fastify.prisma.policy.update({
       where: { id: existingPolicy.id },
-      data: defaultPolicy,
+      data: {
+        ...defaultPolicy,
+        allowedPlaybooks: {
+          set: ['NEUTRAL_GRID']
+        }
+      },
     });
 
     // Audit log
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         action: 'POLICY_RESET',
         entity: 'policy',
         entityId: policy.id,
@@ -288,7 +252,7 @@ export const policyRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const body = request.body as any;
     
     const warnings: string[] = [];

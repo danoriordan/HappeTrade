@@ -55,7 +55,7 @@ export const auditRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const {
       action,
       entityType,
@@ -66,7 +66,8 @@ export const auditRoutes: FastifyPluginAsync = async (fastify) => {
       offset = 0,
     } = request.query as any;
 
-    const where: any = { userId: request.user!.id };
+    const user = request.user as any;
+    const where: any = { userId: user.id };
     if (action) where.action = action;
     if (entityType) where.entity = entityType;
     if (entityId) where.entityId = entityId;
@@ -134,13 +135,13 @@ export const auditRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { id } = request.params as { id: string };
 
     const log = await fastify.prisma.audit.findFirst({
       where: {
         id,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
       },
     });
 
@@ -204,9 +205,10 @@ export const auditRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { period = '7d' } = request.query as any;
-    const userId = request.user!.id;
+    const user = request.user as any;
+    const userId = user.id;
 
     let startDate = new Date();
     switch (period) {
@@ -302,7 +304,8 @@ export const auditRoutes: FastifyPluginAsync = async (fastify) => {
   }, async (request, reply) => {
     const { startDate, endDate } = request.query as any;
 
-    const where: any = { userId: request.user!.id };
+    const user = request.user as any;
+    const where: any = { userId: user.id };
     if (startDate || endDate) {
       where.createdAt = {};
       if (startDate) where.createdAt.gte = new Date(startDate);
@@ -315,7 +318,7 @@ export const auditRoutes: FastifyPluginAsync = async (fastify) => {
       select: {
         id: true,
         action: true,
-        entityType: true,
+        entity: true,
         entityId: true,
         metadata: true,
         ipAddress: true,
@@ -388,7 +391,7 @@ export const auditRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate, fastify.authorize(['admin'])],
-  }, async (request, reply) => {
+  }, async (request) => {
     const {
       userId,
       action,
@@ -419,7 +422,7 @@ export const auditRoutes: FastifyPluginAsync = async (fastify) => {
           user: {
             select: {
               email: true,
-              name: true,
+              telegramUsername: true,
             },
           },
         },

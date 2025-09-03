@@ -1,5 +1,4 @@
 import { BlofinClient } from '@happetrade/adapters-blofin';
-import { RiskPolicy } from '@happetrade/core-policy';
 import { logger } from '@happetrade/shared-utils';
 import {
   MomentumSignal,
@@ -32,7 +31,16 @@ export class MomentumStrategy {
       }
 
       const candles = await this.fetchCandles(symbol, timeframe, 100);
-      const currentPrice = candles[candles.length - 1].close;
+      if (candles.length === 0) {
+        logger.warn({ symbol }, 'No candle data available');
+        return null;
+      }
+      const lastCandle = candles[candles.length - 1];
+      if (!lastCandle) {
+        logger.warn({ symbol }, 'No current candle data');
+        return null;
+      }
+      const currentPrice = lastCandle.close;
 
       // Calculate indicators
       const breakout = this.detectBreakout(candles, regime);
@@ -103,19 +111,22 @@ export class MomentumStrategy {
   }
 
   private async fetchCandles(symbol: string, timeframe: string, limit: number): Promise<Candle[]> {
-    const marketData = await this.blofinClient.rest.request('/api/v1/market/candles', {
+    // Use the public getKlines method
+    const klines = await this.blofinClient.getKlines(
       symbol,
-      bar: timeframe,
-      limit: limit.toString(),
-    });
+      timeframe,
+      undefined,
+      undefined,
+      limit
+    );
 
-    return marketData.data.map((candle: any) => ({
-      timestamp: parseInt(candle.ts),
-      open: parseFloat(candle.o),
-      high: parseFloat(candle.h),
-      low: parseFloat(candle.l),
-      close: parseFloat(candle.c),
-      volume: parseFloat(candle.vol),
+    return klines.map((kline) => ({
+      timestamp: kline.timestamp,
+      open: kline.open,
+      high: kline.high,
+      low: kline.low,
+      close: kline.close,
+      volume: kline.volume,
     }));
   }
 
@@ -123,15 +134,20 @@ export class MomentumStrategy {
     const lookback = 20;
     const recent = candles.slice(-lookback);
     const current = candles[candles.length - 1];
+    
+    if (!current) return null;
 
     // Use regime's support/resistance if available
     if (regime.metrics.resistanceLevels.length > 0 && regime.metrics.supportLevels.length > 0) {
-      const nearestResistance = Math.min(...regime.metrics.resistanceLevels.filter(r => r > current.close));
-      const nearestSupport = Math.max(...regime.metrics.supportLevels.filter(s => s < current.close));
-
-      // Check for resistance breakout
-      if (current.close > nearestResistance && regime.type === 'TRENDING_UP') {
-        const breakoutPct = ((current.close - nearestResistance) / nearestResistance) * 100;
+      const resistanceLevels = regime.metrics.resistanceLevels.filter(r => r > current.close);
+      const supportLevels = regime.metrics.supportLevels.filter(s => s < current.close);
+      
+      if (resistanceLevels.length > 0) {
+        const nearestResistance = Math.min(...resistanceLevels);
+        
+        // Check for resistance breakout
+        if (current.close > nearestResistance && regime.type === 'TRENDING_UP') {
+          const breakoutPct = ((current.close - nearestResistance) / nearestResistance) * 100;
         return {
           type: 'RESISTANCE',
           direction: 'LONG',
@@ -141,9 +157,14 @@ export class MomentumStrategy {
         };
       }
 
-      // Check for support breakdown
-      if (current.close < nearestSupport && regime.type === 'TRENDING_DOWN') {
-        const breakdownPct = ((nearestSupport - current.close) / nearestSupport) * 100;
+      }
+      
+      if (supportLevels.length > 0) {
+        const nearestSupport = Math.max(...supportLevels);
+        
+        // Check for support breakdown
+        if (current.close < nearestSupport && regime.type === 'TRENDING_DOWN') {
+          const breakdownPct = ((nearestSupport - current.close) / nearestSupport) * 100;
         return {
           type: 'SUPPORT',
           direction: 'SHORT',
@@ -151,6 +172,7 @@ export class MomentumStrategy {
           strength: Math.min(100, breakdownPct * 20),
           confidence: breakdownPct > 0.5 ? 0.8 : 0.6,
         };
+        }
       }
     }
 
@@ -184,8 +206,9 @@ export class MomentumStrategy {
 
   private checkVolumeConfirmation(candles: Candle[]): VolumeSignal {
     const volumeMA = candles.slice(-20).reduce((sum, c) => sum + c.volume, 0) / 20;
-    const currentVolume = candles[candles.length - 1].volume;
-    const ratio = currentVolume / volumeMA;
+    const current = candles[candles.length - 1];
+    const currentVolume = current ? current.volume : 0;
+    const ratio = volumeMA > 0 ? currentVolume / volumeMA : 0;
 
     return {
       confirmed: ratio > 1.5,
@@ -238,7 +261,11 @@ export class MomentumStrategy {
     const losses: number[] = [];
 
     for (let i = 1; i < candles.length; i++) {
-      const change = candles[i].close - candles[i - 1].close;
+      const current = candles[i];
+      const prev = candles[i - 1];
+      if (!current || !prev) continue;
+      
+      const change = current.close - prev.close;
       gains.push(change > 0 ? change : 0);
       losses.push(change < 0 ? Math.abs(change) : 0);
     }
@@ -255,10 +282,12 @@ export class MomentumStrategy {
   private calculateROC(candles: Candle[], period: number): number {
     if (candles.length < period + 1) return 0;
 
-    const currentPrice = candles[candles.length - 1].close;
-    const pastPrice = candles[candles.length - period - 1].close;
+    const current = candles[candles.length - 1];
+    const past = candles[candles.length - period - 1];
+    
+    if (!current || !past || past.close === 0) return 0;
 
-    return ((currentPrice - pastPrice) / pastPrice) * 100;
+    return ((current.close - past.close) / past.close) * 100;
   }
 
   private calculateMACD(candles: Candle[]): { value: number; signal: number; histogram: number } {
@@ -293,7 +322,10 @@ export class MomentumStrategy {
     let ema = values.slice(0, period).reduce((sum, val) => sum + val, 0) / period;
 
     for (let i = period; i < values.length; i++) {
-      ema = (values[i] - ema) * multiplier + ema;
+      const value = values[i];
+      if (value !== undefined) {
+        ema = (value - ema) * multiplier + ema;
+      }
     }
 
     return ema;
@@ -308,17 +340,22 @@ export class MomentumStrategy {
       const slice = candles.slice(i - lookback, i + lookback + 1);
       const current = candles[i];
 
+      if (!current) continue;
+      
       // Check if local high
-      const isHigh = slice.every(c => c.high <= current.high);
+      const isHigh = slice.every(c => c && c.high <= current.high);
       if (isHigh) pivots.push(current.high);
 
       // Check if local low
-      const isLow = slice.every(c => c.low >= current.low);
+      const isLow = slice.every(c => c && c.low >= current.low);
       if (isLow) pivots.push(current.low);
     }
 
     // Calculate pivot point
     const lastCandle = candles[candles.length - 1];
+    if (!lastCandle) {
+      return { support: [], resistance: [], pivotPoint: 0 };
+    }
     const pivotPoint = (lastCandle.high + lastCandle.low + lastCandle.close) / 3;
 
     // Separate into support and resistance
@@ -382,13 +419,15 @@ export class MomentumStrategy {
     // Adjust take profits based on support/resistance
     if (isLong && support.resistance.length > 0) {
       const nearestResistance = support.resistance.find(r => r > entryPrice);
-      if (nearestResistance && nearestResistance < takeProfits[1].price) {
-        takeProfits[1].price = nearestResistance * 0.995; // Just below resistance
+      const tp1 = takeProfits[1];
+      if (nearestResistance && tp1 && nearestResistance < tp1.price) {
+        tp1.price = nearestResistance * 0.995; // Just below resistance
       }
     } else if (!isLong && support.support.length > 0) {
       const nearestSupport = support.support.find(s => s < entryPrice);
-      if (nearestSupport && nearestSupport > takeProfits[1].price) {
-        takeProfits[1].price = nearestSupport * 1.005; // Just above support
+      const tp1 = takeProfits[1];
+      if (nearestSupport && tp1 && nearestSupport > tp1.price) {
+        tp1.price = nearestSupport * 1.005; // Just above support
       }
     }
 

@@ -40,7 +40,7 @@ export class AlertService {
     // Schedule daily summary
     this.scheduleDailySummary()
     
-    logger.info('Alert service started')
+    logger.info({}, 'Alert service started')
   }
   
   async stop(): Promise<void> {
@@ -48,7 +48,7 @@ export class AlertService {
     await this.subscriber.unsubscribe()
     await this.subscriber.quit()
     await this.redis.quit()
-    logger.info('Alert service stopped')
+    logger.info({}, 'Alert service stopped')
   }
   
   private async handleMessage(channel: string, message: string): Promise<void> {
@@ -73,7 +73,7 @@ export class AlertService {
           break
       }
     } catch (error) {
-      logger.error('Failed to handle alert message:', error)
+      logger.error({ error }, 'Failed to handle alert message')
     }
   }
   
@@ -106,9 +106,9 @@ Position P&L: ${event.pnl >= 0 ? '+' : ''}${formatCurrency(event.pnl)}
         }
       })
       
-      logger.debug('Fill alert sent', { userId: event.userId, symbol: event.symbol })
+      logger.debug({ userId: event.userId, symbol: event.symbol }, 'Fill alert sent')
     } catch (error) {
-      logger.error('Failed to send fill alert:', error)
+      logger.error({ error }, 'Failed to send fill alert')
     }
   }
   
@@ -141,9 +141,9 @@ Reason: ${event.reason}
         }
       })
       
-      logger.info('Stop loss alert sent', { userId: event.userId, symbol: event.symbol, loss: event.loss })
+      logger.info({ userId: event.userId, symbol: event.symbol, loss: event.loss }, 'Stop loss alert sent')
     } catch (error) {
-      logger.error('Failed to send stop loss alert:', error)
+      logger.error({ error }, 'Failed to send stop loss alert')
     }
   }
   
@@ -181,9 +181,9 @@ ${event.partial ? 'Remaining position continues to run.' : 'Great trade!'}
         }
       })
       
-      logger.info('Take profit alert sent', { userId: event.userId, symbol: event.symbol, profit: event.profit })
+      logger.info({ userId: event.userId, symbol: event.symbol, profit: event.profit }, 'Take profit alert sent')
     } catch (error) {
-      logger.error('Failed to send take profit alert:', error)
+      logger.error({ error }, 'Failed to send take profit alert')
     }
   }
   
@@ -218,9 +218,9 @@ Please review your positions and risk policy before resuming.
         }
       })
       
-      logger.warn('Circuit breaker alert sent', { userId: data.userId, type: data.breakerType })
+      logger.warn({ userId: data.userId, type: data.breakerType }, 'Circuit breaker alert sent')
     } catch (error) {
-      logger.error('Failed to send breaker alert:', error)
+      logger.error({ error }, 'Failed to send breaker alert')
     }
   }
   
@@ -255,9 +255,9 @@ Check it out before it expires!
         }
       })
       
-      logger.info('Opportunity alert sent', { userId: data.userId, symbol: data.symbol })
+      logger.info({ userId: data.userId, symbol: data.symbol }, 'Opportunity alert sent')
     } catch (error) {
-      logger.error('Failed to send opportunity alert:', error)
+      logger.error({ error }, 'Failed to send opportunity alert')
     }
   }
   
@@ -280,7 +280,7 @@ Check it out before it expires!
       }
     }, timeout)
     
-    logger.info('Daily summary scheduled', { at: scheduledTime })
+    logger.info({ at: scheduledTime }, 'Daily summary scheduled')
   }
   
   private async sendDailySummaries(): Promise<void> {
@@ -288,7 +288,6 @@ Check it out before it expires!
       // Get all active users
       const users = await prisma.user.findMany({
         where: {
-          telegramId: { not: null },
           isActive: true
         }
       })
@@ -300,17 +299,17 @@ Check it out before it expires!
             await this.sendDailySummary(user.telegramId!, summary)
           }
         } catch (error) {
-          logger.error('Failed to send daily summary to user:', { userId: user.id, error })
+          logger.error({ userId: user.id, error }, 'Failed to send daily summary to user')
         }
       }
       
-      logger.info('Daily summaries sent', { count: users.length })
+      logger.info({ count: users.length }, 'Daily summaries sent')
     } catch (error) {
-      logger.error('Failed to send daily summaries:', error)
+      logger.error({ error }, 'Failed to send daily summaries')
     }
   }
   
-  private async generateDailySummary(userId: string): Promise<DailySummary | null> {
+  private async generateDailySummary(_userId: string): Promise<DailySummary | null> {
     // This would fetch actual data from the database
     // For now, returning mock data
     return {
@@ -370,4 +369,54 @@ Keep up the great work!
       }
     })
   }
+  
+  /**
+   * Send a general alert to a user
+   */
+  async sendAlert(userId: string, message: string, options?: any): Promise<void> {
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: userId }
+      })
+      
+      if (!user?.telegramId) {
+        logger.warn({ userId }, 'User has no Telegram ID')
+        return
+      }
+      
+      await this.bot.api.sendMessage(user.telegramId, message, options)
+      logger.debug({ userId }, 'Alert sent')
+    } catch (error) {
+      logger.error({ error, userId }, 'Failed to send alert')
+    }
+  }
+  
+  /**
+   * Send an urgent alert to a user (with notification sound)
+   */
+  async sendUrgentAlert(userId: string, message: string, options?: any): Promise<void> {
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: userId }
+      })
+      
+      if (!user?.telegramId) {
+        logger.warn({ userId }, 'User has no Telegram ID')
+        return
+      }
+      
+      // Add disable_notification: false to ensure notification sound
+      await this.bot.api.sendMessage(user.telegramId, message, {
+        ...options,
+        disable_notification: false
+      })
+      
+      logger.info({ userId }, 'Urgent alert sent')
+    } catch (error) {
+      logger.error({ error, userId }, 'Failed to send urgent alert')
+    }
+  }
 }
+
+// Export singleton instance
+export const alertService = new AlertService()

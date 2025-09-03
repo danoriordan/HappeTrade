@@ -51,13 +51,13 @@ export async function handlePositionCallbacks(
           }
         })
       } catch (error) {
-        logger.error('Failed to view position:', error)
+        logger.error({ error }, 'Failed to view position')
         await ctx.reply('Failed to load position details.')
       }
       break
     
     case 'close':
-      const closePositionId = params[0]
+      const closePositionId = params[0] || ''
       await ctx.answerCallbackQuery('Closing position...')
       
       try {
@@ -74,7 +74,7 @@ export async function handlePositionCallbacks(
           { parse_mode: 'Markdown' }
         )
       } catch (error) {
-        logger.error('Failed to close position:', error)
+        logger.error({ error }, 'Failed to close position')
         await ctx.editMessageText(
           'Failed to close position. Please try again.',
           { parse_mode: 'Markdown' }
@@ -123,7 +123,7 @@ export async function handlePositionCallbacks(
           }
         })
       } catch (error) {
-        logger.error('Failed to refresh positions:', error)
+        logger.error({ error }, 'Failed to refresh positions')
         await ctx.editMessageText(
           'Failed to refresh positions. Please try again.',
           { parse_mode: 'Markdown' }
@@ -167,7 +167,7 @@ export async function handlePositionCallbacks(
           { parse_mode: 'Markdown' }
         )
       } catch (error) {
-        logger.error('Failed to close all positions:', error)
+        logger.error({ error }, 'Failed to close all positions')
         await ctx.editMessageText(
           'Failed to close all positions. Please try again.',
           { parse_mode: 'Markdown' }

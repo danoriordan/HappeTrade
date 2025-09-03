@@ -2,7 +2,6 @@ import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
 import { ApiError } from '../../plugins/error-handler.js';
-import { TradeCardSchema, TradeCardState } from '@happetrade/shared-schemas';
 import { validateTradeCard } from '@happetrade/core-policy';
 
 const approveTradeCardSchema = z.object({
@@ -26,7 +25,7 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
         properties: {
           state: {
             type: 'string',
-            enum: ['awaiting_approval', 'approved', 'rejected', 'executing', 'executed', 'cancelled'],
+            enum: ['AWAITING_APPROVAL', 'APPROVED', 'REJECTED', 'EXECUTING', 'COMPLETED', 'CANCELLED'],
           },
           playbook: {
             type: 'string',
@@ -61,10 +60,11 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { state, playbook, symbol, limit = 10, offset = 0 } = request.query as any;
 
-    const where: any = { userId: request.user!.id };
+    const user = request.user as any;
+    const where: any = { userId: user.id };
     if (state) where.state = state;
     if (playbook) where.playbook = playbook;
     if (symbol) where.symbol = symbol;
@@ -116,26 +116,26 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { id } = request.params as { id: string };
 
     const tradeCard = await fastify.prisma.tradeCard.findFirst({
       where: {
         id,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
       },
       include: {
         orders: {
           select: {
             id: true,
-            orderId: true,
+            exchangeOrderId: true,
             side: true,
             type: true,
             price: true,
             quantity: true,
             status: true,
             filledQuantity: true,
-            avgFillPrice: true,
+            averagePrice: true,
             createdAt: true,
           },
         },
@@ -181,12 +181,13 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
             data: {
               type: 'object',
             },
+            jobId: { type: 'string' },
           },
         },
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { id } = request.params as { id: string };
     const body = approveTradeCardSchema.parse(request.body);
 
@@ -194,8 +195,8 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
     const tradeCard = await fastify.prisma.tradeCard.findFirst({
       where: {
         id,
-        userId: request.user!.id,
-        state: 'awaiting_approval',
+        userId: (request.user as any).id,
+        state: 'AWAITING_APPROVAL',
       },
     });
 
@@ -205,7 +206,7 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
 
     // Get user's policy
     const policy = await fastify.prisma.policy.findFirst({
-      where: { userId: request.user!.id },
+      where: { userId: (request.user as any).id },
     });
 
     if (!policy) {
@@ -225,21 +226,41 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
 
     // Validate against policy
     const validation = await validateTradeCard(tradeCard as any, policy as any, {
-      portfolioValue,
-      dailyLoss: 0, // TODO: Calculate actual daily loss
+      liquidEquity: portfolioValue,
+      dailyPnL: 0, // TODO: Calculate actual daily loss
+      openPositionValue: 0,
+      currentFundingRate: 0,
+      currentSpread: 0,
+      volatility24h: 0,
     });
 
     if (!validation.isValid) {
-      throw new ApiError(400, 'POLICY_VIOLATION', validation.errors.join(', '));
+      throw new ApiError(400, 'POLICY_VIOLATION', validation.violations.join(', '));
     }
 
-    // Update trade card
+    // Update trade card state to EXECUTING
     const updated = await fastify.prisma.tradeCard.update({
       where: { id },
       data: {
-        state: 'approved',
-        approvedAt: new Date(),
+        state: 'EXECUTING',
         approvedAmount: body.amount,
+      },
+    });
+
+    // Queue the execution job
+    const jobId = await fastify.executionQueue.addExecuteTradeCard({
+      userId: (request.user as any).id,
+      tradeCardId: id,
+      approvedAmount: body.amount,
+      playbook: tradeCard.playbook as 'neutral_grid' | 'momentum',
+      params: tradeCard.params as Record<string, any>,
+    });
+
+    // Store job ID in trade card
+    await fastify.prisma.tradeCard.update({
+      where: { id },
+      data: {
+        executionJobId: jobId,
       },
     });
 
@@ -247,30 +268,20 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         action: 'TRADE_CARD_APPROVED',
         entity: 'trade_card',
         entityId: id,
-        metadata: { amount: body.amount },
+        metadata: { amount: body.amount, jobId },
         ipAddress: request.ip,
         userAgent: request.headers['user-agent'],
       },
     });
 
-    // Publish to executor queue
-    await fastify.redis.lpush(
-      'trade_cards:approved',
-      JSON.stringify({
-        tradeCardId: id,
-        userId: request.user!.id,
-        amount: body.amount,
-        approvedAt: new Date().toISOString(),
-      })
-    );
-
     return {
       success: true,
       data: updated,
+      jobId,
     };
   });
 
@@ -307,7 +318,7 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { id } = request.params as { id: string };
     const body = rejectTradeCardSchema.parse(request.body);
 
@@ -315,8 +326,8 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
     const tradeCard = await fastify.prisma.tradeCard.findFirst({
       where: {
         id,
-        userId: request.user!.id,
-        state: 'awaiting_approval',
+        userId: (request.user as any).id,
+        state: 'AWAITING_APPROVAL',
       },
     });
 
@@ -328,8 +339,7 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
     const updated = await fastify.prisma.tradeCard.update({
       where: { id },
       data: {
-        state: 'rejected',
-        rejectedAt: new Date(),
+        state: 'REJECTED',
         rejectionReason: body.reason,
       },
     });
@@ -338,7 +348,7 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         action: 'TRADE_CARD_REJECTED',
         entity: 'trade_card',
         entityId: id,
@@ -351,6 +361,113 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
     return {
       success: true,
       data: updated,
+    };
+  });
+
+  // Execute trade card (manual trigger for approved cards)
+  fastify.post('/:id/execute', {
+    schema: {
+      tags: ['trade-cards'],
+      summary: 'Execute an approved trade card',
+      security: [{ bearerAuth: [] }],
+      params: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+        },
+        required: ['id'],
+      },
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            data: {
+              type: 'object',
+            },
+            jobId: { type: 'string' },
+          },
+        },
+      },
+    },
+    preHandler: [fastify.authenticate],
+  }, async (request) => {
+    const { id } = request.params as { id: string };
+
+    // Get trade card
+    const tradeCard = await fastify.prisma.tradeCard.findFirst({
+      where: {
+        id,
+        userId: (request.user as any).id,
+        state: 'APPROVED',
+      },
+    });
+
+    if (!tradeCard) {
+      throw new ApiError(404, 'TRADE_CARD_NOT_FOUND', 'Trade card not found or not approved');
+    }
+
+    if (!tradeCard.approvedAmount) {
+      throw new ApiError(400, 'NO_APPROVED_AMOUNT', 'Trade card has no approved amount');
+    }
+
+    // Check if job already exists (idempotency)
+    const idempotencyKey = `execute_${id}`;
+    const jobExists = await fastify.executionQueue.jobExists(idempotencyKey);
+    
+    if (jobExists) {
+      const jobStatus = await fastify.executionQueue.getJobStatus(idempotencyKey);
+      return {
+        success: true,
+        data: tradeCard,
+        jobId: idempotencyKey,
+      };
+    }
+
+    // Update trade card state to EXECUTING
+    const updated = await fastify.prisma.tradeCard.update({
+      where: { id },
+      data: {
+        state: 'EXECUTING',
+      },
+    });
+
+    // Queue the execution job
+    const jobId = await fastify.executionQueue.addExecuteTradeCard({
+      userId: (request.user as any).id,
+      tradeCardId: id,
+      approvedAmount: tradeCard.approvedAmount,
+      playbook: tradeCard.playbook as 'neutral_grid' | 'momentum',
+      params: tradeCard.params as Record<string, any>,
+      metadata: { idempotencyKey },
+    });
+
+    // Store job ID in trade card
+    await fastify.prisma.tradeCard.update({
+      where: { id },
+      data: {
+        executionJobId: jobId,
+      },
+    });
+
+    // Audit log
+    await fastify.prisma.audit.create({
+      data: {
+        id: `aud_${nanoid()}`,
+        userId: (request.user as any).id,
+        action: 'TRADE_CARD_EXECUTE',
+        entity: 'trade_card',
+        entityId: id,
+        metadata: { jobId },
+        ipAddress: request.ip,
+        userAgent: request.headers['user-agent'],
+      },
+    });
+
+    return {
+      success: true,
+      data: updated,
+      jobId,
     };
   });
 
@@ -375,20 +492,21 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
             data: {
               type: 'object',
             },
+            jobId: { type: 'string' },
           },
         },
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { id } = request.params as { id: string };
 
     // Get trade card
     const tradeCard = await fastify.prisma.tradeCard.findFirst({
       where: {
         id,
-        userId: request.user!.id,
-        state: { in: ['approved', 'executing'] },
+        userId: (request.user as any).id,
+        state: { in: ['APPROVED', 'EXECUTING'] },
       },
     });
 
@@ -400,20 +518,27 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
     const updated = await fastify.prisma.tradeCard.update({
       where: { id },
       data: {
-        state: 'cancelled',
-        cancelledAt: new Date(),
+        state: 'CANCELLED',
       },
     });
 
-    // Cancel all pending orders
+    // Queue cancellation job for all orders
+    const jobId = await fastify.executionQueue.addCancelAllOrders({
+      userId: (request.user as any).id,
+      tradeCardId: id,
+      metadata: {
+        reason: 'Trade card cancelled',
+      },
+    });
+
+    // Cancel all pending orders in database
     await fastify.prisma.order.updateMany({
       where: {
         tradeCardId: id,
-        status: { in: ['pending', 'open'] },
+        status: { in: ['PENDING', 'SUBMITTED'] },
       },
       data: {
-        status: 'cancelled',
-        cancelledAt: new Date(),
+        status: 'CANCELLED',
       },
     });
 
@@ -421,28 +546,69 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         action: 'TRADE_CARD_CANCELLED',
         entity: 'trade_card',
         entityId: id,
+        metadata: { jobId },
         ipAddress: request.ip,
         userAgent: request.headers['user-agent'],
       },
     });
 
-    // Publish cancellation to executor
-    await fastify.redis.lpush(
-      'trade_cards:cancelled',
-      JSON.stringify({
-        tradeCardId: id,
-        userId: request.user!.id,
-        cancelledAt: new Date().toISOString(),
-      })
-    );
-
     return {
       success: true,
       data: updated,
+      jobId,
+    };
+  });
+
+  // Get recent trade cards
+  fastify.get('/recent', {
+    schema: {
+      tags: ['trade-cards'],
+      summary: 'Get recent trade cards',
+      security: [{ bearerAuth: [] }],
+      querystring: {
+        type: 'object',
+        properties: {
+          limit: { type: 'integer', minimum: 1, maximum: 20, default: 5 },
+        },
+      },
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            data: {
+              type: 'array',
+              items: {
+                type: 'object',
+              },
+            },
+          },
+        },
+      },
+    },
+    preHandler: [fastify.authenticate],
+  }, async (request) => {
+    const { limit = 5 } = request.query as { limit?: number };
+    const user = request.user as any;
+
+    const tradeCards = await fastify.prisma.tradeCard.findMany({
+      where: { userId: user.id },
+      take: limit,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: {
+          select: { orders: true },
+        },
+      },
+    });
+
+    return {
+      success: true,
+      data: tradeCards,
     };
   });
 
@@ -494,8 +660,9 @@ export const tradeCardRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
-    const userId = request.user!.id;
+  }, async (request) => {
+    const user = request.user as any;
+    const userId = user.id;
     const now = new Date();
     const last24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
     const last7d = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);

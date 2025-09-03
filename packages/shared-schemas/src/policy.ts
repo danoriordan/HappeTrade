@@ -5,7 +5,7 @@ import {
   PercentageSchema,
   LeverageSchema,
   BasisPointsSchema
-} from './common';
+} from './common.js';
 
 export const PolicySchema = z.object({
   id: z.string(),

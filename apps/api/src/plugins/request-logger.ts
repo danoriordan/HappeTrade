@@ -1,9 +1,8 @@
 import { FastifyPluginAsync } from 'fastify';
 import fp from 'fastify-plugin';
-import { logger } from '@happetrade/shared-utils';
 
 const requestLogger: FastifyPluginAsync = async (fastify) => {
-  fastify.addHook('onRequest', async (request, reply) => {
+  fastify.addHook('onRequest', async (request) => {
     // Skip logging for health checks
     if (request.url.startsWith('/health')) {
       return;

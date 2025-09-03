@@ -18,7 +18,7 @@ export async function setupWebhook(bot: Bot<MyContext>): Promise<void> {
       drop_pending_updates: true
     })
     
-    logger.info('Webhook set successfully', { url: webhookUrl })
+    logger.info({ url: webhookUrl }, 'Webhook set successfully')
     
     // Create webhook handler for use in API server
     const handleWebhook = webhookCallback(bot, 'express')
@@ -27,7 +27,7 @@ export async function setupWebhook(bot: Bot<MyContext>): Promise<void> {
     ;(global as any).telegramWebhookHandler = handleWebhook
     
   } catch (error) {
-    logger.error('Failed to set webhook:', error)
+    logger.error({ error }, 'Failed to set webhook')
     throw error
   }
 }
@@ -35,8 +35,8 @@ export async function setupWebhook(bot: Bot<MyContext>): Promise<void> {
 export async function removeWebhook(bot: Bot<MyContext>): Promise<void> {
   try {
     await bot.api.deleteWebhook()
-    logger.info('Webhook removed')
+    logger.info({}, 'Webhook removed')
   } catch (error) {
-    logger.error('Failed to remove webhook:', error)
+    logger.error({ error }, 'Failed to remove webhook')
   }
 }

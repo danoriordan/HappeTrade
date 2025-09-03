@@ -43,7 +43,7 @@ export async function connectExchangeConversation(
   try {
     await ctx.api.deleteMessage(secretCtx.chat!.id, secretCtx.message!.message_id)
   } catch (error) {
-    logger.warn('Could not delete secret key message')
+    logger.warn({}, 'Could not delete secret key message')
   }
   
   await ctx.reply(
@@ -62,7 +62,7 @@ export async function connectExchangeConversation(
     try {
       await ctx.api.deleteMessage(passphraseCtx.chat!.id, passphraseCtx.message!.message_id)
     } catch (error) {
-      logger.warn('Could not delete passphrase message')
+      logger.warn({}, 'Could not delete passphrase message')
     }
   }
   
@@ -89,12 +89,12 @@ export async function connectExchangeConversation(
       { parse_mode: 'Markdown' }
     )
     
-    logger.info('Exchange connected', {
+    logger.info({
       userId: ctx.session?.userId,
       exchange: 'blofin'
-    })
+    }, 'Exchange connected')
   } catch (error) {
-    logger.error('Failed to connect exchange:', error)
+    logger.error({ error }, 'Failed to connect exchange')
     
     await ctx.reply(
       '*Connection Failed*\n\n' +

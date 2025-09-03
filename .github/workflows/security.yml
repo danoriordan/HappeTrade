@@ -1,0 +1,364 @@
+name: Security Scanning
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Run security scans daily at 2 AM UTC
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '18'
+  PNPM_VERSION: '8.14.1'
+
+jobs:
+  dependency-scan:
+    name: Dependency Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run pnpm audit
+        run: |
+          pnpm audit --audit-level moderate --json > audit-results.json || true
+          
+      - name: Parse audit results
+        run: |
+          if [[ -f audit-results.json ]]; then
+            # Check for high/critical vulnerabilities
+            HIGH_VULN=$(cat audit-results.json | jq -r '.metadata.vulnerabilities.high // 0')
+            CRITICAL_VULN=$(cat audit-results.json | jq -r '.metadata.vulnerabilities.critical // 0')
+            
+            echo "High vulnerabilities: $HIGH_VULN"
+            echo "Critical vulnerabilities: $CRITICAL_VULN"
+            
+            if [[ $CRITICAL_VULN -gt 0 ]]; then
+              echo "❌ Critical vulnerabilities found - failing build"
+              exit 1
+            elif [[ $HIGH_VULN -gt 5 ]]; then
+              echo "⚠️  Too many high-severity vulnerabilities found"
+              exit 1
+            fi
+          fi
+
+      - name: Upload audit results
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: dependency-audit
+          path: audit-results.json
+          retention-days: 30
+
+  code-scanning:
+    name: CodeQL Code Analysis
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ['javascript']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v2
+        with:
+          languages: ${{ matrix.language }}
+          queries: +security-and-quality
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build for analysis
+        run: pnpm build
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v2
+        with:
+          category: "/language:${{matrix.language}}"
+
+  secret-scanning:
+    name: Secret Scanning
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run TruffleHog
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: main
+          head: HEAD
+          extra_args: --debug --only-verified
+
+      - name: Scan for hardcoded secrets
+        run: |
+          # Check for common secret patterns
+          echo "Scanning for hardcoded secrets..."
+          
+          # API keys and tokens
+          if grep -r -E "(api_key|apikey|api-key|secret_key|secretkey|secret-key)" --include="*.ts" --include="*.js" --include="*.json" . | grep -v node_modules | grep -v ".git"; then
+            echo "⚠️  Potential hardcoded API keys found"
+          fi
+          
+          # Private keys
+          if grep -r -E "BEGIN (RSA |DSA |EC |OPENSSH |)PRIVATE KEY" --include="*.pem" --include="*.key" . | grep -v node_modules; then
+            echo "❌ Private keys found in repository"
+            exit 1
+          fi
+          
+          # Database URLs and connection strings
+          if grep -r -E "(mongodb://|postgres://|mysql://)" --include="*.ts" --include="*.js" --include="*.env*" . | grep -v node_modules | grep -v ".env.example"; then
+            echo "❌ Database connection strings found in code"
+            exit 1
+          fi
+          
+          echo "✅ No hardcoded secrets detected"
+
+  container-scanning:
+    name: Container Vulnerability Scan
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request'
+    strategy:
+      matrix:
+        app: [api, bot-telegram, opp-engine, executor]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: |
+          if [[ -f "apps/${{ matrix.app }}/Dockerfile" ]]; then
+            docker build -t happetrade-${{ matrix.app }}:scan apps/${{ matrix.app }}
+          else
+            echo "Dockerfile not found for ${{ matrix.app }}, skipping..."
+            exit 0
+          fi
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        if: hashFiles(format('apps/{0}/Dockerfile', matrix.app)) != ''
+        with:
+          image-ref: 'happetrade-${{ matrix.app }}:scan'
+          format: 'sarif'
+          output: 'trivy-results-${{ matrix.app }}.sarif'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Upload Trivy scan results
+        uses: github/codeql-action/upload-sarif@v2
+        if: hashFiles(format('apps/{0}/Dockerfile', matrix.app)) != ''
+        with:
+          sarif_file: 'trivy-results-${{ matrix.app }}.sarif'
+          category: 'container-${{ matrix.app }}'
+
+  license-compliance:
+    name: License Compliance Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install license checker
+        run: pnpm add -g license-checker
+
+      - name: Check licenses
+        run: |
+          echo "Checking license compliance..."
+          license-checker --json --out licenses.json
+          
+          # Check for problematic licenses
+          PROBLEMATIC_LICENSES=("GPL-2.0" "GPL-3.0" "AGPL-1.0" "AGPL-3.0" "CPAL-1.0" "OSL-3.0")
+          
+          for license in "${PROBLEMATIC_LICENSES[@]}"; do
+            if grep -q "$license" licenses.json; then
+              echo "❌ Problematic license found: $license"
+              grep "$license" licenses.json
+              exit 1
+            fi
+          done
+          
+          echo "✅ All licenses are compliant"
+
+      - name: Upload license report
+        uses: actions/upload-artifact@v3
+        with:
+          name: license-report
+          path: licenses.json
+          retention-days: 30
+
+  security-policy-check:
+    name: Security Policy Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check for security policy
+        run: |
+          if [[ ! -f "SECURITY.md" ]]; then
+            echo "⚠️  No SECURITY.md file found"
+            echo "Consider adding a security policy to communicate security practices"
+          else
+            echo "✅ Security policy found"
+          fi
+
+      - name: Validate environment variable usage
+        run: |
+          echo "Checking environment variable security practices..."
+          
+          # Check for proper .env.example usage
+          if [[ ! -f ".env.example" ]]; then
+            echo "❌ No .env.example file found"
+            exit 1
+          fi
+          
+          # Ensure .env is in .gitignore
+          if ! grep -q "^\.env$" .gitignore; then
+            echo "❌ .env not properly ignored in .gitignore"
+            exit 1
+          fi
+          
+          echo "✅ Environment variable security practices validated"
+
+  crypto-security-check:
+    name: Crypto Trading Security Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check for crypto-specific security patterns
+        run: |
+          echo "Checking crypto trading specific security patterns..."
+          
+          # Check for proper API key handling
+          if grep -r -E "(api.*key|secret)" --include="*.ts" --include="*.js" apps/ packages/ | grep -v "process.env" | grep -v "config" | head -5; then
+            echo "⚠️  Potential hardcoded API credentials found - ensure they use environment variables"
+          fi
+          
+          # Check for proper order validation
+          if ! grep -r -E "(validate|sanitize)" --include="*.ts" apps/executor/ apps/api/; then
+            echo "⚠️  Consider adding input validation for trading operations"
+          fi
+          
+          # Check for rate limiting implementation
+          if ! grep -r -E "(rate.*limit|throttle)" --include="*.ts" apps/api/; then
+            echo "⚠️  Consider implementing rate limiting for API endpoints"
+          fi
+          
+          # Check for proper error handling
+          if ! grep -r -E "(try.*catch|error.*handler)" --include="*.ts" apps/; then
+            echo "⚠️  Ensure proper error handling in trading operations"
+          fi
+          
+          echo "✅ Crypto security checks completed"
+
+  generate-security-report:
+    name: Generate Security Report
+    runs-on: ubuntu-latest
+    needs: [dependency-scan, code-scanning, secret-scanning, license-compliance, security-policy-check, crypto-security-check]
+    if: always()
+    steps:
+      - name: Generate security summary
+        run: |
+          echo "# Security Scan Summary" > security-report.md
+          echo "Generated on: $(date)" >> security-report.md
+          echo "" >> security-report.md
+          
+          echo "## Job Results:" >> security-report.md
+          echo "- Dependency Scan: ${{ needs.dependency-scan.result }}" >> security-report.md
+          echo "- Code Scanning: ${{ needs.code-scanning.result }}" >> security-report.md
+          echo "- Secret Scanning: ${{ needs.secret-scanning.result }}" >> security-report.md
+          echo "- License Compliance: ${{ needs.license-compliance.result }}" >> security-report.md
+          echo "- Security Policy Check: ${{ needs.security-policy-check.result }}" >> security-report.md
+          echo "- Crypto Security Check: ${{ needs.crypto-security-check.result }}" >> security-report.md
+          echo "" >> security-report.md
+          
+          if [[ "${{ needs.dependency-scan.result }}" == "failure" || 
+                "${{ needs.secret-scanning.result }}" == "failure" || 
+                "${{ needs.license-compliance.result }}" == "failure" ]]; then
+            echo "❌ Security issues detected - review required" >> security-report.md
+            echo "SECURITY_STATUS=FAILED" >> $GITHUB_ENV
+          else
+            echo "✅ No critical security issues detected" >> security-report.md
+            echo "SECURITY_STATUS=PASSED" >> $GITHUB_ENV
+          fi
+
+      - name: Upload security report
+        uses: actions/upload-artifact@v3
+        with:
+          name: security-report
+          path: security-report.md
+          retention-days: 90
+
+      - name: Comment PR with security results
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v6
+        with:
+          script: |
+            const fs = require('fs');
+            const report = fs.readFileSync('security-report.md', 'utf8');
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `## 🔒 Security Scan Results\n\n${report}`
+            });
+
+      - name: Fail on security issues
+        if: env.SECURITY_STATUS == 'FAILED'
+        run: |
+          echo "❌ Security scan failed - critical issues detected"
+          exit 1

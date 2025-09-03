@@ -58,8 +58,11 @@ export async function idempotencyMiddleware(
   // Store the request body hash for later comparison
   const bodyHash = hashRequestBody(request.body);
   
-  // Hook to cache the response after it's sent
-  reply.addHook('onSend', async (request, reply, payload) => {
+  // Store original send method
+  const originalSend = reply.send.bind(reply);
+  
+  // Override send to cache the response
+  reply.send = function(payload: any) {
     // Only cache successful responses
     if (reply.statusCode >= 200 && reply.statusCode < 300) {
       const response = {
@@ -70,11 +73,14 @@ export async function idempotencyMiddleware(
         timestamp: new Date().toISOString(),
       };
       
-      await fastify.redis.setex(redisKey, ttl, JSON.stringify(response));
+      // Cache asynchronously (don't block response)
+      fastify.redis.setex(redisKey, ttl, JSON.stringify(response)).catch((error) => {
+        fastify.log.error({ error }, 'Failed to cache idempotent response');
+      });
     }
     
-    return payload;
-  });
+    return originalSend(payload);
+  };
 }
 
 function hashRequestBody(body: any): string {

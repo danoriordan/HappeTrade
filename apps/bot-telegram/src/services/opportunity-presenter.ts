@@ -16,18 +16,19 @@ export class OpportunityPresenter {
       message += this.formatMomentumCard(card)
     }
     
-    message += `\n*Investment Required:* ${formatCurrency(card.estimates.margin_needed)}\n`
+    message += `\n*Investment Required:* ${formatCurrency(card.estimates.marginNeeded)}\n`
     message += `*Available Balance:* ${formatCurrency(balance.available)}\n`
     
     // Add rationale
     message += `\n*Why Now:*\n`
-    if (card.rationale.reasons) {
-      card.rationale.reasons.forEach((reason: string) => {
-        message += `• ${reason}\n`
+    if (card.rationale.signals && card.rationale.signals.length > 0) {
+      card.rationale.signals.forEach((signal: string) => {
+        message += `• ${signal}\n`
       })
     } else {
       message += `• Market regime: ${card.rationale.regime}\n`
-      message += `• Confidence: ${formatPercent(card.rationale.confidence)}\n`
+      message += `• ATR: ${card.rationale.atr.toFixed(4)}\n`
+      message += `• Funding Rate: ${(card.rationale.funding * 100).toFixed(2)}%\n`
     }
     
     return message
@@ -36,19 +37,21 @@ export class OpportunityPresenter {
   private formatGridCard(card: TradeCard): string {
     const params = card.params
     let message = `*Strategy Details:*\n`
-    message += `• Range: $${params.range[0].toFixed(2)} - $${params.range[1].toFixed(2)}\n`
-    message += `• Grids: ${params.grids} (${params.spacing})\n`
-    message += `• Leverage: ${params.leverage}x\n`
-    message += `• Per Grid Profit: ${formatPercent(card.estimates.per_grid_net_pct / 100)}\n`
     
-    if (params.sl && params.tp) {
-      message += `• Stop Loss: $${params.sl.toFixed(2)}\n`
-      message += `• Take Profit: $${params.tp.toFixed(2)}\n`
+    // Type guard for Grid params
+    if ('range' in params && 'grids' in params && 'spacing' in params) {
+      message += `• Range: $${params.range[0].toFixed(2)} - $${params.range[1].toFixed(2)}\n`
+      message += `• Grids: ${params.grids} (${params.spacing})\n`
+      message += `• Leverage: ${params.leverage}x\n`
+      message += `• Per Grid Profit: ${formatPercent((card.estimates.perGridNetPct || 0) / 100)}\n`
+      
+      if (params.sl && params.tp) {
+        message += `• Stop Loss: $${params.sl.toFixed(2)}\n`
+        message += `• Take Profit: $${params.tp.toFixed(2)}\n`
+      }
     }
     
-    if (card.estimates.estimated_apr) {
-      message += `\n*Estimated APR:* ${formatPercent(card.estimates.estimated_apr / 100)}\n`
-    }
+    // Note: estimated_apr not available in current schema
     
     return message
   }
@@ -56,21 +59,23 @@ export class OpportunityPresenter {
   private formatMomentumCard(card: TradeCard): string {
     const params = card.params
     let message = `*Strategy Details:*\n`
-    message += `• Direction: ${params.direction.toUpperCase()}\n`
-    message += `• Entry: $${params.entry.toFixed(2)}\n`
-    message += `• Leverage: ${params.leverage}x\n`
-    message += `• Stop Loss: $${params.sl.toFixed(2)}\n`
     
-    if (params.tp && Array.isArray(params.tp)) {
-      message += `• Take Profits:\n`
-      params.tp.forEach((tp: any, i: number) => {
-        message += `  ${i + 1}. $${tp.price.toFixed(2)} (${tp.percentage}%)\n`
-      })
+    // Type guard for Momentum params
+    if ('direction' in params && 'entryPrice' in params) {
+      message += `• Direction: ${params.direction.toUpperCase()}\n`
+      message += `• Entry: $${params.entryPrice.toFixed(2)}\n`
+      message += `• Leverage: ${params.leverage}x\n`
+      message += `• Stop Loss: $${params.sl.toFixed(2)}\n`
+      
+      if (params.tp && Array.isArray(params.tp)) {
+        message += `• Take Profits:\n`
+        params.tp.forEach((tp: any, i: number) => {
+          message += `  ${i + 1}. $${tp.price.toFixed(2)} (${tp.percentage}%)\n`
+        })
+      }
     }
     
-    if (card.estimates.risk_reward) {
-      message += `\n*Risk:Reward:* 1:${card.estimates.risk_reward.toFixed(1)}\n`
-    }
+    // Note: risk_reward not in current schema
     
     return message
   }
@@ -87,7 +92,7 @@ export class OpportunityPresenter {
       ]
     ]
     
-    if (requiresDoubleConfirm) {
+    if (requiresDoubleConfirm && keyboard[0]) {
       keyboard[0][1] = { 
         text: 'Pick Amount', 
         callback_data: `tc_amount_warn_${tradeCardId}` 

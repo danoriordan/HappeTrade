@@ -1,5 +1,5 @@
-import { BlofinRestClient } from './rest-client';
-import { BlofinWebSocketClient } from './ws-client';
+import { BlofinRestClient } from './rest-client.js';
+import { BlofinWebSocketClient } from './ws-client.js';
 import {
   BlofinConfig,
   BlofinOrder,
@@ -7,8 +7,9 @@ import {
   BlofinPosition,
   BlofinBalance,
   BlofinTicker,
-  BlofinSymbolFilter
-} from './types';
+  BlofinSymbolFilter,
+  BlofinKline
+} from './types.js';
 import {
   generateClientOrderId,
   createLogger,
@@ -342,6 +343,34 @@ export class BlofinClient {
       spread: roundToDecimals(spread, 6),
       spreadBps: roundToDecimals(spreadBps, 2)
     };
+  }
+
+  /**
+   * Get funding rate for a symbol
+   */
+  async getFundingRate(symbol: string): Promise<number> {
+    const fundingData = await this.rest.getFundingRate(symbol);
+    return fundingData.fundingRate;
+  }
+
+  /**
+   * Get kline/candle data
+   */
+  async getKlines(
+    symbol: string,
+    interval: string,
+    startTime?: number,
+    endTime?: number,
+    limit: number = 100
+  ): Promise<BlofinKline[]> {
+    return this.rest.getKlines(symbol, interval, startTime, endTime, limit);
+  }
+
+  /**
+   * Get instruments (public endpoint - no auth required)
+   */
+  async getInstruments(instType?: string, instId?: string): Promise<any[]> {
+    return this.rest.getInstruments(instType, instId);
   }
 
   /**

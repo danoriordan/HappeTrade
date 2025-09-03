@@ -1,8 +1,22 @@
 import { ValidationError } from '@happetrade/shared-utils';
+import { Policy, TradeCard } from '@happetrade/shared-schemas';
+import { PolicyEngine, MarketConditions, PolicyCheckResult } from './policy-engine.js';
 
 export interface ValidationResult {
   isValid: boolean;
   errors: string[];
+}
+
+/**
+ * Validate a trade card against user policy - standalone function
+ */
+export async function validateTradeCard(
+  tradeCard: TradeCard,
+  policy: Policy,
+  conditions: MarketConditions
+): Promise<PolicyCheckResult> {
+  const engine = new PolicyEngine(policy);
+  return engine.validateTradeCard(tradeCard, conditions);
 }
 
 /**

@@ -4,7 +4,7 @@ import {
   OrderTypeSchema,
   OrderSideSchema,
   SymbolSchema
-} from './common';
+} from './common.js';
 
 export const OrderSchema = z.object({
   id: z.string(),

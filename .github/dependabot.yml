@@ -1,0 +1,185 @@
+version: 2
+
+updates:
+  # Enable version updates for pnpm
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    reviewers:
+      - "danorioran"
+    assignees:
+      - "danorioran"
+    labels:
+      - "dependencies"
+      - "automerge"
+    versioning-strategy: "increase-if-necessary"
+    # Group updates by dependency type
+    groups:
+      production-dependencies:
+        patterns:
+          - "fastify*"
+          - "prisma*"
+          - "redis*"
+          - "zod*"
+          - "grammy*"
+        update-types:
+          - "patch"
+          - "minor"
+      development-dependencies:
+        patterns:
+          - "@types/*"
+          - "eslint*"
+          - "prettier*"
+          - "vitest*"
+          - "playwright*"
+          - "turbo*"
+        update-types:
+          - "patch"
+          - "minor"
+      security-updates:
+        patterns:
+          - "*"
+        update-types:
+          - "security"
+
+  # Monitor each app directory
+  - package-ecosystem: "npm"
+    directory: "/apps/api"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:30"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps/api)"
+    labels:
+      - "dependencies"
+      - "api"
+
+  - package-ecosystem: "npm"
+    directory: "/apps/bot-telegram"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "10:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps/bot)"
+    labels:
+      - "dependencies"
+      - "telegram-bot"
+
+  - package-ecosystem: "npm"
+    directory: "/apps/opp-engine"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "10:30"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps/engine)"
+    labels:
+      - "dependencies"
+      - "opportunity-engine"
+
+  - package-ecosystem: "npm"
+    directory: "/apps/executor"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "11:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps/executor)"
+    labels:
+      - "dependencies"
+      - "executor"
+
+  # Monitor shared packages
+  - package-ecosystem: "npm"
+    directory: "/packages/core-policy"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "11:30"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps/core-policy)"
+    labels:
+      - "dependencies"
+      - "core-policy"
+
+  - package-ecosystem: "npm"
+    directory: "/packages/adapters-blofin"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "12:00"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps/blofin)"
+    labels:
+      - "dependencies"
+      - "blofin-adapter"
+
+  - package-ecosystem: "npm"
+    directory: "/packages/shared-schemas"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "12:30"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps/schemas)"
+    labels:
+      - "dependencies"
+      - "schemas"
+
+  - package-ecosystem: "npm"
+    directory: "/packages/shared-utils"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "13:00"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps/utils)"
+    labels:
+      - "dependencies"
+      - "utilities"
+
+  # Docker dependencies
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+      time: "09:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(docker)"
+    labels:
+      - "docker"
+      - "infrastructure"
+
+  # GitHub Actions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+      time: "10:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(actions)"
+    labels:
+      - "github-actions"
+      - "ci-cd"

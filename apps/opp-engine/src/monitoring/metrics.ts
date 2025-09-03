@@ -23,7 +23,8 @@ export class MetricsCollector {
   incrementCounter(name: string, tags?: Record<string, string>): void {
     const key = this.getMetricKey(name, tags);
     const current = this.metrics.get(key) || [];
-    const lastValue = current.length > 0 ? current[current.length - 1].value : 0;
+    const lastEntry = current[current.length - 1];
+    const lastValue = lastEntry ? lastEntry.value : 0;
     
     this.addMetric({
       name,

@@ -1,0 +1,43 @@
+{
+  "name": "@happetrade/news-monitor",
+  "version": "1.0.0",
+  "description": "News monitoring and intelligence service for HappeTrade",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "test": "vitest",
+    "lint": "eslint src --ext .ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@happetrade/core-policy": "workspace:*",
+    "@happetrade/shared-schemas": "workspace:*",
+    "@happetrade/shared-utils": "workspace:*",
+    "@prisma/client": "^5.7.1",
+    "fastify": "^4.25.2",
+    "rss-parser": "^3.13.0",
+    "sentiment": "^5.0.2",
+    "compromise": "^14.10.0",
+    "bull": "^4.11.5",
+    "ioredis": "^5.3.2",
+    "node-cron": "^3.0.3",
+    "axios": "^1.6.2",
+    "cheerio": "^1.0.0-rc.12",
+    "crypto-js": "^4.2.0",
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.5",
+    "@types/sentiment": "^5.0.4",
+    "@types/bull": "^4.10.0",
+    "@types/node-cron": "^3.0.11",
+    "typescript": "^5.3.3",
+    "tsx": "^4.6.2",
+    "vitest": "^1.1.0",
+    "@typescript-eslint/eslint-plugin": "^6.15.0",
+    "@typescript-eslint/parser": "^6.15.0",
+    "eslint": "^8.56.0"
+  }
+}

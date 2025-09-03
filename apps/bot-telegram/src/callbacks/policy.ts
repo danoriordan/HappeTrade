@@ -2,12 +2,67 @@ import type { MyContext } from '../types.js'
 import { apiClient } from '../services/api-client.js'
 import { formatPercent } from '../utils/formatters.js'
 
+import { logger } from '@happetrade/shared-utils'
+
 export async function handlePolicyCallbacks(
   ctx: MyContext,
   action: string,
-  params: string[]
+  _params: string[]
 ): Promise<void> {
   switch (action) {
+    case 'menu':
+    case 'view':
+      await ctx.answerCallbackQuery()
+      
+      try {
+        const { prisma } = await import('../db.js')
+        
+        // Get current policy from database
+        const policy = await prisma.policy.findFirst({
+          where: { 
+            userId: ctx.session!.userId!,
+            isActive: true
+          }
+        })
+        
+        if (!policy) {
+          await ctx.reply('No active policy found. Use /policy to create one.')
+          return
+        }
+        
+        let message = `*Risk Policy Configuration*\n\n`
+        message += `Current Settings:\n`
+        message += `• Risk Level: ${policy.riskLevel}\n`
+        message += `• Daily Loss Limit: ${(policy.dailyLossLimitPct * 100).toFixed(1)}%\n`
+        message += `• Per Trade Cap: ${(policy.perTradeCapPct * 100).toFixed(1)}%\n`
+        message += `• Max Leverage: ${policy.maxLeverage}x\n`
+        message += `• Allowed Strategies: ${policy.allowedPlaybooks.map(p => 
+          p === 'NEUTRAL_GRID' ? 'Neutral Grid' : 'Momentum'
+        ).join(', ')}\n\n`
+        message += `Use the buttons below to adjust your risk parameters:`
+        
+        await ctx.reply(message, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: '⚙️ Edit Settings', callback_data: 'policy_edit' },
+                { text: '📋 Use Preset', callback_data: 'policy_presets' }
+              ],
+              [
+                { text: '🔄 Refresh', callback_data: 'policy_view' }
+              ]
+            ]
+          }
+        })
+        
+        logger.debug({ userId: ctx.session!.userId, policy }, 'Displayed policy')
+      } catch (error) {
+        logger.error({ error }, 'Failed to fetch policy in callback')
+        await ctx.reply('Failed to fetch policy. Please try again later.')
+      }
+      break
+    
     case 'edit':
       await ctx.answerCallbackQuery()
       await ctx.editMessageText(
@@ -83,22 +138,22 @@ export async function handlePolicyCallbacks(
       try {
         const presets = {
           low: {
-            risk_level: 'low',
-            daily_loss_limit_pct: 0.01,
-            per_trade_cap_pct: 0.01,
-            max_leverage: 2
+            riskLevel: 'LOW' as const,
+            dailyLossLimitPct: 0.01,
+            perTradeCapPct: 0.01,
+            maxLeverage: 2
           },
           medium: {
-            risk_level: 'medium',
-            daily_loss_limit_pct: 0.02,
-            per_trade_cap_pct: 0.02,
-            max_leverage: 3
+            riskLevel: 'MEDIUM' as const,
+            dailyLossLimitPct: 0.02,
+            perTradeCapPct: 0.02,
+            maxLeverage: 3
           },
           high: {
-            risk_level: 'high',
-            daily_loss_limit_pct: 0.05,
-            per_trade_cap_pct: 0.03,
-            max_leverage: 5
+            riskLevel: 'HIGH' as const,
+            dailyLossLimitPct: 0.05,
+            perTradeCapPct: 0.03,
+            maxLeverage: 5
           }
         }
         
@@ -109,11 +164,11 @@ export async function handlePolicyCallbacks(
         
         await ctx.editMessageText(
           `*Policy Updated*\n\n` +
-          `Risk level set to: *${riskLevel.toUpperCase()}*\n\n` +
+          `Risk level set to: *${riskLevel?.toUpperCase() || 'UNKNOWN'}*\n\n` +
           `Your new limits:\n` +
-          `• Daily Loss: ${formatPercent(policy.daily_loss_limit_pct)}\n` +
-          `• Per Trade: ${formatPercent(policy.per_trade_cap_pct)}\n` +
-          `• Max Leverage: ${policy.max_leverage}x`,
+          `• Daily Loss: ${formatPercent(policy.dailyLossLimitPct)}\n` +
+          `• Per Trade: ${formatPercent(policy.perTradeCapPct)}\n` +
+          `• Max Leverage: ${policy.maxLeverage}x`,
           { parse_mode: 'Markdown' }
         )
       } catch (error) {
@@ -146,13 +201,83 @@ export async function handlePolicyCallbacks(
       )
       break
     
+    case 'setrisk':
+      // params[0] will have the risk level (low, medium, high)
+      const selectedRisk = _params[0]?.toUpperCase() || 'LOW'
+      await ctx.answerCallbackQuery('Updating risk level...')
+      
+      try {
+        const { prisma } = await import('../db.js')
+        
+        // Update policy in database - need to find it first then update by id
+        const existingPolicy = await prisma.policy.findFirst({
+          where: { 
+            userId: ctx.session!.userId!,
+            isActive: true
+          }
+        })
+        
+        if (!existingPolicy) {
+          throw new Error('No active policy found')
+        }
+        
+        const policy = await prisma.policy.update({
+          where: { id: existingPolicy.id },
+          data: { 
+            riskLevel: selectedRisk as any,
+            // Also update related limits based on risk level
+            ...(selectedRisk === 'LOW' && {
+              dailyLossLimitPct: 0.01,
+              perTradeCapPct: 0.01,
+              maxLeverage: 2
+            }),
+            ...(selectedRisk === 'MEDIUM' && {
+              dailyLossLimitPct: 0.02,
+              perTradeCapPct: 0.02,
+              maxLeverage: 3
+            }),
+            ...(selectedRisk === 'HIGH' && {
+              dailyLossLimitPct: 0.05,
+              perTradeCapPct: 0.03,
+              maxLeverage: 5
+            })
+          }
+        })
+        
+        logger.info({ userId: ctx.session!.userId, riskLevel: selectedRisk }, 'Updated risk level')
+        
+        await ctx.editMessageText(
+          `✅ *Risk Level Updated*\n\n` +
+          `Risk level set to: *${selectedRisk}*\n\n` +
+          `Your new limits:\n` +
+          `• Daily Loss: ${(policy.dailyLossLimitPct * 100).toFixed(1)}%\n` +
+          `• Per Trade: ${(policy.perTradeCapPct * 100).toFixed(1)}%\n` +
+          `• Max Leverage: ${policy.maxLeverage}x\n\n` +
+          `These settings help protect your capital while allowing for profitable trading opportunities.`,
+          { 
+            parse_mode: 'Markdown',
+            reply_markup: {
+              inline_keyboard: [[
+                { text: '← Back to Policy', callback_data: 'policy_view' }
+              ]]
+            }
+          }
+        )
+      } catch (error) {
+        await ctx.editMessageText(
+          'Failed to update risk level. Please try again.',
+          { parse_mode: 'Markdown' }
+        )
+      }
+      break
+    
     case 'strategies':
       await ctx.answerCallbackQuery()
       
       try {
         const policy = await apiClient.getUserPolicy(ctx.session!.userId!)
-        const hasGrid = policy.allowed_playbooks.includes('neutral_grid')
-        const hasMomentum = policy.allowed_playbooks.includes('momentum')
+        const hasGrid = policy.allowedPlaybooks.includes('NEUTRAL_GRID')
+        const hasMomentum = policy.allowedPlaybooks.includes('MOMENTUM')
         
         await ctx.editMessageText(
           '*Allowed Strategies:*\n\n' +
@@ -195,15 +320,15 @@ export async function handlePolicyCallbacks(
         const policy = await apiClient.getUserPolicy(ctx.session!.userId!)
         
         let message = `*Your Risk Policy*\n\n`
-        message += `*Risk Level:* ${policy.risk_level.toUpperCase()}\n`
-        message += `*Daily Loss Limit:* ${formatPercent(policy.daily_loss_limit_pct)}\n`
-        message += `*Per Trade Cap:* ${formatPercent(policy.per_trade_cap_pct)}\n`
-        message += `*Max Leverage:* ${policy.max_leverage}x\n\n`
+        message += `*Risk Level:* ${policy.riskLevel}\n`
+        message += `*Daily Loss Limit:* ${formatPercent(policy.dailyLossLimitPct)}\n`
+        message += `*Per Trade Cap:* ${formatPercent(policy.perTradeCapPct)}\n`
+        message += `*Max Leverage:* ${policy.maxLeverage}x\n\n`
         
         message += `*Allowed Strategies:*\n`
-        policy.allowed_playbooks.forEach((playbook: string) => {
-          const emoji = playbook === 'neutral_grid' ? '⚖️' : '📈'
-          const name = playbook === 'neutral_grid' ? 'Neutral Grid' : 'Momentum'
+        policy.allowedPlaybooks.forEach((playbook: string) => {
+          const emoji = playbook === 'NEUTRAL_GRID' ? '⚖️' : '📈'
+          const name = playbook === 'NEUTRAL_GRID' ? 'Neutral Grid' : 'Momentum'
           message += `${emoji} ${name}\n`
         })
         

@@ -7,13 +7,13 @@ import jwt from '@fastify/jwt';
 import websocket from '@fastify/websocket';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
-import { logger } from '@happetrade/shared-utils';
 import { getEnv } from './config/env.js';
 import { errorHandler } from './plugins/error-handler.js';
 import { requestLogger } from './plugins/request-logger.js';
 import { authentication } from './plugins/authentication.js';
 import { prismaPlugin } from './plugins/prisma.js';
 import { redisPlugin } from './plugins/redis.js';
+import { bullmqPlugin } from './plugins/bullmq.js';
 
 // Import routes
 import { healthRoutes } from './routes/health/index.js';
@@ -22,9 +22,14 @@ import { userRoutes } from './routes/users/index.js';
 import { policyRoutes } from './routes/policies/index.js';
 import { tradeCardRoutes } from './routes/trade-cards/index.js';
 import { orderRoutes } from './routes/orders/index.js';
+import { jobRoutes } from './routes/jobs/index.js';
 import { auditRoutes } from './routes/audit/index.js';
 import { webhookRoutes } from './routes/webhooks/index.js';
 import { wsRoutes } from './routes/websocket/index.js';
+import { metricsRoutes } from './routes/metrics/index.js';
+import { alertRoutes } from './routes/alerts/index.js';
+import { graduationRoutes } from './routes/graduation/index.js';
+import { opportunityRoutes } from './routes/opportunities/index.js';
 
 export async function buildServer(): Promise<FastifyInstance> {
   const env = getEnv();
@@ -50,8 +55,20 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   // Register core plugins
   await server.register(cors, {
-    origin: env.CORS_ORIGIN,
+    origin: (origin, cb) => {
+      const allowedOrigins = env.CORS_ORIGIN;
+      // Allow requests with no origin (like mobile apps or curl)
+      if (!origin) return cb(null, true);
+      
+      if (allowedOrigins.includes(origin)) {
+        cb(null, true);
+      } else {
+        cb(new Error('Not allowed by CORS'));
+      }
+    },
     credentials: env.CORS_CREDENTIALS,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
   });
 
   await server.register(helmet, {
@@ -64,7 +81,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     timeWindow: env.RATE_LIMIT_TIMEWINDOW,
     cache: 10000,
     allowList: ['127.0.0.1'],
-    redis: env.REDIS_URL ? env.REDIS_URL : undefined,
+    // Don't use Redis for rate limiting in development
+    // redis: env.REDIS_URL ? env.REDIS_URL : undefined,
   });
 
   await server.register(sensible);
@@ -113,8 +131,12 @@ export async function buildServer(): Promise<FastifyInstance> {
         { name: 'users', description: 'User management' },
         { name: 'policies', description: 'Risk policy management' },
         { name: 'trade-cards', description: 'Trade card operations' },
+        { name: 'opportunities', description: 'Trading opportunity generation' },
         { name: 'orders', description: 'Order management' },
+        { name: 'graduation', description: 'Demo to production graduation' },
         { name: 'audit', description: 'Audit log queries' },
+        { name: 'metrics', description: 'Dashboard metrics and analytics' },
+        { name: 'alerts', description: 'System alerts and notifications' },
         { name: 'webhooks', description: 'Webhook handlers' },
         { name: 'websocket', description: 'WebSocket connections' },
       ],
@@ -136,6 +158,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   await server.register(requestLogger);
   await server.register(prismaPlugin);
   await server.register(redisPlugin);
+  await server.register(bullmqPlugin);
   await server.register(authentication);
 
   // Register routes with prefix
@@ -144,8 +167,13 @@ export async function buildServer(): Promise<FastifyInstance> {
   await server.register(userRoutes, { prefix: `${env.API_PREFIX}/users` });
   await server.register(policyRoutes, { prefix: `${env.API_PREFIX}/policies` });
   await server.register(tradeCardRoutes, { prefix: `${env.API_PREFIX}/trade-cards` });
+  await server.register(opportunityRoutes, { prefix: `${env.API_PREFIX}/opportunities` });
   await server.register(orderRoutes, { prefix: `${env.API_PREFIX}/orders` });
+  await server.register(graduationRoutes, { prefix: `${env.API_PREFIX}/graduation` });
+  await server.register(jobRoutes, { prefix: `${env.API_PREFIX}/jobs` });
   await server.register(auditRoutes, { prefix: `${env.API_PREFIX}/audit` });
+  await server.register(metricsRoutes, { prefix: `${env.API_PREFIX}/metrics` });
+  await server.register(alertRoutes, { prefix: `${env.API_PREFIX}/alerts` });
   await server.register(webhookRoutes, { prefix: '/webhook' });
   await server.register(wsRoutes, { prefix: '/ws' });
 

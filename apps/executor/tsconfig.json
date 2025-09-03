@@ -2,15 +2,22 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "outDir": "./dist",
-    "rootDir": "./src",
+    "composite": true,
     "resolveJsonModule": true,
     "declaration": true,
     "declarationMap": true,
+    "tsBuildInfoFile": "./dist/tsconfig.tsbuildinfo",
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"]
     }
   },
   "include": ["src/**/*"],
-  "exclude": ["dist", "node_modules", "**/*.test.ts", "**/*.spec.ts"]
+  "exclude": ["dist", "node_modules", "**/*.test.ts", "**/*.spec.ts"],
+  "references": [
+    { "path": "../../packages/shared-schemas" },
+    { "path": "../../packages/shared-utils" },
+    { "path": "../../packages/core-policy" },
+    { "path": "../../packages/adapters-blofin" }
+  ]
 }

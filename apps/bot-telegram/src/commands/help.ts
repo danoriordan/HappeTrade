@@ -15,6 +15,9 @@ export async function handleHelp(ctx: MyContext): Promise<void> {
 /history - View your trade history
 /status - View portfolio status
 
+*Graduation:*
+/graduation - Check demo to production graduation status
+
 *Emergency:*
 /panic - Emergency close all positions
 

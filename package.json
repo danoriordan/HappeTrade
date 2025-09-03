@@ -9,6 +9,7 @@
     "dev:bot": "turbo run dev --filter=@happetrade/bot-telegram",
     "dev:engine": "turbo run dev --filter=@happetrade/opp-engine",
     "dev:executor": "turbo run dev --filter=@happetrade/executor",
+    "dev:admin": "turbo run dev --filter=@happetrade/admin-ui",
     "build": "turbo run build",
     "build:api": "turbo run build --filter=@happetrade/api",
     "test": "turbo run test",
@@ -21,19 +22,30 @@
     "db:migrate": "prisma migrate dev",
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
+    "db:seed": "tsx infra/prisma/seed.ts",
     "clean": "turbo run clean && rm -rf node_modules"
   },
   "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20.11.0",
     "@typescript-eslint/eslint-plugin": "^6.19.0",
     "@typescript-eslint/parser": "^6.19.0",
+    "axios": "^1.11.0",
+    "bcryptjs": "^2.4.3",
     "eslint": "^8.56.0",
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-prettier": "^5.1.3",
+    "ioredis": "^5.7.0",
+    "pg": "^8.16.3",
     "prettier": "^3.2.4",
     "prisma": "^5.8.1",
+    "tsx": "^4.20.5",
     "turbo": "^1.11.3",
     "typescript": "^5.3.3"
+  },
+  "prisma": {
+    "seed": "tsx infra/prisma/seed.ts",
+    "schema": "infra/prisma/schema.prisma"
   },
   "packageManager": "pnpm@8.14.1",
   "engines": {

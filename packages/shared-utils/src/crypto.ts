@@ -103,6 +103,30 @@ export class DataEncryption {
 }
 
 /**
+ * Simple encrypt function (uses default encryption key)
+ */
+export const encrypt = (() => {
+  const defaultKey = process.env.ENCRYPTION_KEY || 'default-encryption-key-for-dev';
+  const encryption = new DataEncryption(defaultKey);
+  
+  return (text: string): string => {
+    return encryption.encrypt(text);
+  };
+})();
+
+/**
+ * Simple decrypt function (uses default encryption key)
+ */
+export const decrypt = (() => {
+  const defaultKey = process.env.ENCRYPTION_KEY || 'default-encryption-key-for-dev';
+  const encryption = new DataEncryption(defaultKey);
+  
+  return (encryptedText: string): string => {
+    return encryption.decrypt(encryptedText);
+  };
+})();
+
+/**
  * Generate timestamp for API requests
  */
 export const generateTimestamp = (): string => {

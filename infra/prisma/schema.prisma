@@ -7,6 +7,142 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model User {
+  id                 String      @id @default(cuid())
+  email              String?     @unique
+  telegramId         String      @unique
+  telegramUsername   String?
+  role               UserRole    @default(USER)
+  isActive           Boolean     @default(true)
+  defaultExchangeEnv ExchangeEnv @default(DEMO)
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+  apiKeys            ApiKey[]
+  auditLogs          Audit[]
+  orders             Order[]
+  policies           Policy[]
+  tradeCards         TradeCard[]
+  newsAlerts         NewsAlert[]
+  performanceMetrics UserPerformance[]
+  graduationAttempts GraduationAttempt[]
+  riskAcknowledgments RiskAcknowledgment[]
+
+  @@index([telegramId])
+}
+
+model ApiKey {
+  id          String      @id @default(cuid())
+  userId      String
+  exchange    String      @default("blofin")
+  environment ExchangeEnv
+  scope       ApiKeyScope
+  apiKey      String
+  secretKey   String
+  passphrase  String?
+  isActive    Boolean     @default(true)
+  lastUsedAt  DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, exchange, environment])
+  @@index([userId, isActive])
+}
+
+model Policy {
+  id                           String     @id @default(cuid())
+  userId                       String
+  riskLevel                    RiskLevel  @default(LOW)
+  dailyLossLimitPct            Float      @default(0.02)
+  perTradeCapPct               Float      @default(0.02)
+  maxLeverage                  Int        @default(2)
+  allowedPlaybooks             Playbook[]
+  makerBias                    Boolean    @default(true)
+  fundingCeilingBp             Int        @default(8)
+  slippageBps                  Int        @default(10)
+  requireDoubleConfirmAbovePct Float      @default(0.05)
+  isActive                     Boolean    @default(true)
+  createdAt                    DateTime   @default(now())
+  updatedAt                    DateTime   @updatedAt
+  user                         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, isActive])
+  @@index([userId])
+}
+
+model TradeCard {
+  id                String         @id @default(cuid())
+  userId            String
+  symbol            String
+  playbook          Playbook
+  params            Json
+  rationale         Json
+  estimates         Json
+  state             TradeCardState @default(DRAFT)
+  approvalMessageId String?
+  approvedAmount    Float?
+  rejectionReason   String?
+  expiresAt         DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  orders            Order[]
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, state])
+  @@index([state, expiresAt])
+}
+
+model Order {
+  id              String      @id @default(cuid())
+  userId          String
+  tradeCardId     String?
+  clientOrderId   String      @unique
+  exchangeOrderId String?
+  symbol          String
+  side            OrderSide
+  type            OrderType
+  price           Float?
+  quantity        Float
+  leverage        Int?
+  status          OrderStatus @default(PENDING)
+  filledQuantity  Float       @default(0)
+  averagePrice    Float?
+  fee             Float?
+  feeCurrency     String?
+  stopLoss        Float?
+  takeProfit      Float?
+  isPostOnly      Boolean     @default(false)
+  errorMessage    String?
+  submittedAt     DateTime?
+  filledAt        DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  tradeCard       TradeCard?  @relation(fields: [tradeCardId], references: [id])
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([tradeCardId])
+  @@index([clientOrderId])
+  @@index([exchangeOrderId])
+}
+
+model Audit {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
 enum UserRole {
   USER
   ADMIN
@@ -66,140 +202,171 @@ enum Playbook {
   MOMENTUM
 }
 
-model User {
-  id                String      @id @default(cuid())
-  email             String?     @unique
-  telegramId        String      @unique
-  telegramUsername  String?
-  role              UserRole    @default(USER)
-  isActive          Boolean     @default(true)
-  defaultExchangeEnv ExchangeEnv @default(DEMO)
-  createdAt         DateTime    @default(now())
-  updatedAt         DateTime    @updatedAt
+// News monitoring models
+model NewsItem {
+  id            String   @id @default(cuid())
+  source        String
+  title         String
+  content       String?  @db.Text
+  url           String   @unique
+  publishedAt   DateTime
+  sentiment     Float    // -1 to 1
+  magnitude     Float    // 0 to 1
+  confidence    Float    // 0 to 1
+  entities      Json     // { symbols: [], exchanges: [], people: [], events: [] }
+  keywords      Json     // { positive: [], negative: [] }
+  reliability   Float    // 0 to 1
+  createdAt     DateTime @default(now())
+  
+  correlations  NewsCorrelation[]
+  alerts        NewsAlert[]
 
-  apiKeys     ApiKey[]
-  policies    Policy[]
-  tradeCards  TradeCard[]
-  orders      Order[]
-  auditLogs   Audit[]
-
-  @@index([telegramId])
+  @@index([publishedAt])
+  @@index([sentiment])
+  @@index([source])
 }
 
-model ApiKey {
-  id          String      @id @default(cuid())
-  userId      String
-  exchange    String      @default("blofin")
-  environment ExchangeEnv
-  scope       ApiKeyScope
-  apiKey      String      // Encrypted
-  secretKey   String      // Encrypted
-  passphrase  String?     // Encrypted
-  isActive    Boolean     @default(true)
-  lastUsedAt  DateTime?
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+model NewsCorrelation {
+  id            String   @id @default(cuid())
+  newsId        String
+  symbol        String
+  relevance     Float    // 0 to 1
+  priceImpact   Float?   // Observed price change %
+  volumeImpact  Float?   // Observed volume change %
+  accuracy      Float?   // Prediction accuracy
+  createdAt     DateTime @default(now())
+  
+  news          NewsItem @relation(fields: [newsId], references: [id], onDelete: Cascade)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, exchange, environment])
-  @@index([userId, isActive])
+  @@index([symbol])
+  @@index([newsId])
 }
 
-model Policy {
-  id                        String     @id @default(cuid())
-  userId                    String
-  riskLevel                 RiskLevel  @default(LOW)
-  dailyLossLimitPct         Float      @default(0.02)
-  perTradeCapPct            Float      @default(0.02)
-  maxLeverage               Int        @default(2)
-  allowedPlaybooks          Playbook[]
-  makerBias                 Boolean    @default(true)
-  fundingCeilingBp          Int        @default(8)
-  slippageBps               Int        @default(10)
-  requireDoubleConfirmAbovePct Float   @default(0.05)
-  isActive                  Boolean    @default(true)
-  createdAt                 DateTime   @default(now())
-  updatedAt                 DateTime   @updatedAt
+model NewsAlert {
+  id            String       @id @default(cuid())
+  userId        String
+  newsId        String
+  type          AlertType
+  severity      AlertSeverity
+  symbol        String?
+  message       String
+  delivered     Boolean      @default(false)
+  deliveredAt   DateTime?
+  createdAt     DateTime     @default(now())
+  
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  news          NewsItem     @relation(fields: [newsId], references: [id], onDelete: Cascade)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, isActive])
-  @@index([userId])
+  @@index([userId, delivered])
+  @@index([createdAt])
 }
 
-model TradeCard {
-  id              String         @id @default(cuid())
-  userId          String
-  symbol          String
-  playbook        Playbook
-  params          Json           // Grid params, momentum params, etc.
-  rationale       Json           // Market regime, indicators, etc.
-  estimates       Json           // Expected returns, fees, etc.
-  state           TradeCardState @default(DRAFT)
-  approvalMessageId String?      // Telegram message ID
-  approvedAmount  Float?
-  rejectionReason String?
-  expiresAt       DateTime?
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-
-  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  orders Order[]
-
-  @@index([userId, state])
-  @@index([state, expiresAt])
+enum AlertType {
+  SENTIMENT_CHANGE
+  POSITION_NEWS
+  HIGH_IMPACT
+  RISK_WARNING
 }
 
-model Order {
-  id              String      @id @default(cuid())
-  userId          String
-  tradeCardId     String?
-  clientOrderId   String      @unique // Idempotency key
-  exchangeOrderId String?
-  symbol          String
-  side            OrderSide
-  type            OrderType
-  price           Float?
-  quantity        Float
-  leverage        Int?
-  status          OrderStatus @default(PENDING)
-  filledQuantity  Float       @default(0)
-  averagePrice    Float?
-  fee             Float?
-  feeCurrency     String?
-  stopLoss        Float?
-  takeProfit      Float?
-  isPostOnly      Boolean     @default(false)
-  errorMessage    String?
-  submittedAt     DateTime?
-  filledAt        DateTime?
-  createdAt       DateTime    @default(now())
-  updatedAt       DateTime    @updatedAt
+enum AlertSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
 
-  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tradeCard TradeCard? @relation(fields: [tradeCardId], references: [id], onDelete: SetNull)
+// Performance tracking for graduation
+model UserPerformance {
+  id                String        @id @default(cuid())
+  userId            String
+  environment       ExchangeEnv
+  period            PeriodType
+  totalTrades       Int           @default(0)
+  winningTrades     Int           @default(0)
+  losingTrades      Int           @default(0)
+  winRate           Float         @default(0)
+  totalPnL          Float         @default(0)
+  maxDrawdown       Float         @default(0)
+  sharpeRatio       Float?
+  avgTradeReturn    Float         @default(0)
+  avgTradeDuration  Int           @default(0) // in minutes
+  lastTradeAt       DateTime?
+  calculatedAt      DateTime      @default(now())
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, environment, period])
+  @@index([userId, environment])
+}
+
+model GraduationAttempt {
+  id                String              @id @default(cuid())
+  userId            String
+  status            GraduationStatus    @default(PENDING)
+  metrics           Json                // Performance metrics at time of attempt
+  requirements      Json                // Requirements checklist
+  passedChecks      Int                 @default(0)
+  totalChecks       Int                 @default(0)
+  failureReasons    String[]
+  approvedBy        String?             // Admin userId if manually approved
+  notes             String?
+  attemptedAt       DateTime            @default(now())
+  completedAt       DateTime?
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, status])
-  @@index([tradeCardId])
-  @@index([clientOrderId])
-  @@index([exchangeOrderId])
+  @@index([attemptedAt])
 }
 
-model Audit {
-  id        String   @id @default(cuid())
-  userId    String?
-  action    String
-  entity    String
-  entityId  String?
-  metadata  Json?
-  ipAddress String?
-  userAgent String?
-  createdAt DateTime @default(now())
+model RiskAcknowledgment {
+  id                String              @id @default(cuid())
+  userId            String
+  type              AcknowledgmentType
+  version           String              @default("1.0")
+  content           String              @db.Text
+  acknowledged      Boolean             @default(false)
+  acknowledgedAt    DateTime?
+  ipAddress         String?
+  userAgent         String?
+  createdAt         DateTime            @default(now())
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  @@unique([userId, type, version])
+  @@index([userId, acknowledged])
+}
 
-  @@index([userId])
-  @@index([entity, entityId])
+enum PeriodType {
+  WEEK_1
+  MONTH_1
+  MONTH_3
+  ALL_TIME
+}
+
+enum GraduationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum AcknowledgmentType {
+  PRODUCTION_TRADING_RISKS
+  LEVERAGE_RISKS
+  MARKET_VOLATILITY_RISKS
+  REGULATORY_COMPLIANCE
+}
+
+// Job execution tracking for executor service
+model JobExecution {
+  id            String   @id @default(cuid())
+  jobId         String
+  status        String
+  result        Json?
+  error         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@index([jobId])
+  @@index([status])
   @@index([createdAt])
 }

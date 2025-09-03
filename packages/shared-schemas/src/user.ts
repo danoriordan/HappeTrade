@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { TelegramIdSchema } from './common';
+import { TelegramIdSchema } from './common.js';
 
 export const UserSchema = z.object({
   id: z.string(),

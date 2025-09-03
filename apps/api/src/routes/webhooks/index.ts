@@ -78,7 +78,7 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
     },
-  }, async (request, reply) => {
+  }, async (request) => {
     try {
       // Verify webhook secret token
       const token = request.headers['x-telegram-bot-api-secret-token'] as string;
@@ -112,8 +112,11 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
 
         // Process commands
         if (text?.startsWith('/')) {
-          const command = text.split(' ')[0].substring(1);
-          const args = text.split(' ').slice(1);
+          const parts = text.split(' ');
+          const command = parts[0]?.substring(1);
+          const args = parts.slice(1);
+          
+          if (!command) return { ok: true };
 
           await processCommand(fastify, user.id, chat.id, command, args);
         }
@@ -146,7 +149,7 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
 
       return { ok: true };
     } catch (error) {
-      logger.error('Telegram webhook error:', error);
+      logger.error({ error }, 'Telegram webhook error');
       return { ok: false };
     }
   });
@@ -177,7 +180,7 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
     },
-  }, async (request, reply) => {
+  }, async (request) => {
     try {
       // Verify webhook signature
       const signature = request.headers['x-blofin-signature'] as string;
@@ -209,20 +212,22 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
           break;
       }
 
-      // Store webhook for debugging
-      await fastify.prisma.webhookLog.create({
+      // Store webhook in audit log for debugging
+      await fastify.prisma.audit.create({
         data: {
-          id: `wh_${nanoid()}`,
-          source: 'blofin',
-          event: webhook.event,
-          payload: webhook as any,
-          processedAt: new Date(),
+          action: 'webhook_received',
+          entity: 'webhook',
+          metadata: {
+            source: 'blofin',
+            event: webhook.event,
+            payload: webhook,
+          },
         },
       });
 
       return { success: true };
     } catch (error) {
-      logger.error('Blofin webhook error:', error);
+      logger.error({ error }, 'Blofin webhook error');
       throw error;
     }
   });
@@ -246,16 +251,19 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
     },
-  }, async (request, reply) => {
-    logger.info('Test webhook received:', request.body);
+  }, async (request) => {
+    logger.info({ body: request.body }, 'Test webhook received');
     
-    await fastify.prisma.webhookLog.create({
+    // Store webhook in audit log for debugging
+    await fastify.prisma.audit.create({
       data: {
-        id: `wh_${nanoid()}`,
-        source: 'test',
-        event: 'test',
-        payload: request.body as any,
-        processedAt: new Date(),
+        action: 'webhook_received',
+        entity: 'webhook',
+        metadata: {
+          source: 'test',
+          event: 'test',
+          payload: JSON.stringify(request.body),
+        },
       },
     });
 
@@ -290,7 +298,7 @@ async function processCommand(
   userId: string,
   chatId: number,
   command: string,
-  args: string[]
+  _args: string[]
 ) {
   switch (command) {
     case 'start':
@@ -515,7 +523,7 @@ async function processFill(fastify: any, data: any) {
   }
 }
 
-async function processPositionUpdate(fastify: any, data: any) {
+async function processPositionUpdate(_fastify: any, data: any) {
   // Update position tracking
   logger.info('Position update received:', data);
   // TODO: Implement position tracking

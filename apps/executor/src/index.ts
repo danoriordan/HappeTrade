@@ -1,4 +1,13 @@
-import 'dotenv/config';
+import * as dotenv from 'dotenv';
+import { fileURLToPath } from 'url';
+import { dirname, join } from 'path';
+
+// Get the directory of the current module
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+// Load .env from the executor directory
+dotenv.config({ path: join(__dirname, '../.env') });
 import { createLogger } from '@happetrade/shared-utils';
 import { OrderExecutorWorker } from './worker';
 import { setupGracefulShutdown } from './utils/shutdown';
@@ -10,6 +19,7 @@ const logger = createLogger('executor');
 async function main() {
   try {
     logger.info('Starting Order Executor Service...');
+    logger.debug({ DATABASE_URL: process.env.DATABASE_URL }, 'Database configuration');
 
     // Initialize metrics collector
     const metrics = new MetricsCollector();

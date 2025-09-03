@@ -1,11 +1,9 @@
-import type { MyContext, SimulationResult } from '../types.js'
+import type { MyContext } from '../types.js'
 import { apiClient } from './api-client.js'
-import { OpportunityPresenter } from './opportunity-presenter.js'
 import { formatCurrency, formatPercent } from '../utils/formatters.js'
 import { logger } from '@happetrade/shared-utils'
 
 export class ApprovalFlow {
-  private presenter = new OpportunityPresenter()
   
   async handleSimulate(ctx: MyContext, tradeCardId: string): Promise<void> {
     await ctx.answerCallbackQuery('Simulating trade...')
@@ -13,7 +11,7 @@ export class ApprovalFlow {
     try {
       // Get trade card and simulate
       const tradeCard = await apiClient.getTradeCard(tradeCardId)
-      const simulation = await apiClient.simulateTrade(tradeCardId, tradeCard.estimates.margin_needed)
+      const simulation = await apiClient.simulateTrade(tradeCardId, tradeCard.estimates.marginNeeded)
       
       let message = `*Simulation Results*\n\n`
       message += `Symbol: ${tradeCard.symbol}\n`
@@ -56,7 +54,7 @@ export class ApprovalFlow {
         }
       }
     } catch (error) {
-      logger.error('Simulation failed:', error)
+      logger.error({ error }, 'Simulation failed')
       await ctx.editMessageText(
         'Failed to simulate trade. Please try again.',
         { parse_mode: 'Markdown' }
@@ -73,14 +71,14 @@ export class ApprovalFlow {
       
       const suggested = balance.available * 0.02 // 2% default
       const minAmount = 10 // $10 minimum
-      const maxAmount = balance.available * 0.1 // 10% max without warning
+      // const maxAmount = balance.available * 0.1 // 10% max without warning - unused
       
       let message = `*Select Investment Amount*\n\n`
       message += `Available: ${formatCurrency(balance.available)}\n`
       message += `In use: ${formatCurrency(balance.usedMargin)}\n`
       message += `Suggested: ${formatCurrency(suggested)} (2% of available)\n\n`
       message += `Minimum: ${formatCurrency(minAmount)}\n`
-      message += `Card requires: ${formatCurrency(tradeCard.estimates.margin_needed)}\n`
+      message += `Card requires: ${formatCurrency(tradeCard.estimates.marginNeeded)}\n`
       
       // Quick pick buttons
       const quickPicks = [
@@ -97,19 +95,23 @@ export class ApprovalFlow {
         const row = []
         
         const amount1 = quickPicks[i]
-        const pct1 = (amount1 / balance.available * 100)
-        row.push({
-          text: `${pct1.toFixed(1)}% ($${amount1.toFixed(0)})`,
-          callback_data: `tc_setamount_${tradeCardId}_${amount1.toFixed(0)}`
-        })
+        if (amount1 !== undefined) {
+          const pct1 = (amount1 / balance.available * 100)
+          row.push({
+            text: `${pct1.toFixed(1)}% ($${amount1.toFixed(0)})`,
+            callback_data: `tc_setamount_${tradeCardId}_${amount1.toFixed(0)}`
+          })
+        }
         
         if (i + 1 < quickPicks.length) {
           const amount2 = quickPicks[i + 1]
-          const pct2 = (amount2 / balance.available * 100)
-          row.push({
-            text: `${pct2.toFixed(1)}% ($${amount2.toFixed(0)})`,
-            callback_data: `tc_setamount_${tradeCardId}_${amount2.toFixed(0)}`
-          })
+          if (amount2 !== undefined) {
+            const pct2 = (amount2 / balance.available * 100)
+            row.push({
+              text: `${pct2.toFixed(1)}% ($${amount2.toFixed(0)})`,
+              callback_data: `tc_setamount_${tradeCardId}_${amount2.toFixed(0)}`
+            })
+          }
         }
         
         keyboard.push(row)
@@ -130,7 +132,7 @@ export class ApprovalFlow {
         ctx.session.approvalFlow.step = 'AMOUNT'
       }
     } catch (error) {
-      logger.error('Amount selection failed:', error)
+      logger.error({ error }, 'Amount selection failed')
       await ctx.editMessageText(
         'Failed to load amount selection. Please try again.',
         { parse_mode: 'Markdown' }
@@ -160,9 +162,16 @@ export class ApprovalFlow {
       message += `• Amount: ${formatCurrency(amount)}\n`
       message += `• Leverage: ${tradeCard.params.leverage}x\n`
       
-      if (tradeCard.params.sl && tradeCard.params.tp) {
+      if ('sl' in tradeCard.params && tradeCard.params.sl) {
         message += `• Stop Loss: $${tradeCard.params.sl.toFixed(2)}\n`
-        message += `• Take Profit: $${tradeCard.params.tp.toFixed(2)}\n`
+      }
+      
+      if ('tp' in tradeCard.params && tradeCard.params.tp) {
+        if (typeof tradeCard.params.tp === 'number') {
+          message += `• Take Profit: $${tradeCard.params.tp.toFixed(2)}\n`
+        } else if (Array.isArray(tradeCard.params.tp)) {
+          message += `• Take Profits: ${tradeCard.params.tp.length} levels\n`
+        }
       }
       
       message += `\n*Costs:*\n`
@@ -206,9 +215,9 @@ export class ApprovalFlow {
       }
       
       // Store panic code (in production, this would be stored securely)
-      logger.info('Panic code generated', { tradeCardId, panicCode })
+      logger.info({ tradeCardId, panicCode }, 'Panic code generated')
     } catch (error) {
-      logger.error('Confirmation failed:', error)
+      logger.error({ error }, 'Confirmation failed')
       await ctx.editMessageText(
         'Failed to prepare confirmation. Please try again.',
         { parse_mode: 'Markdown' }
@@ -221,37 +230,33 @@ export class ApprovalFlow {
     tradeCardId: string,
     amount: number
   ): Promise<void> {
-    await ctx.answerCallbackQuery('Executing trade...')
+    await ctx.answerCallbackQuery('Approving trade...')
     
     try {
-      // Execute the trade
-      const result = await apiClient.executeTrade(tradeCardId, amount, ctx.session!.userId!)
+      // Step 1: Approve the trade card through the API
+      const approvalResult = await apiClient.approveTradeCard(tradeCardId, amount, ctx.session!.userId!)
       
-      let message = `*Trade Executed Successfully!*\n\n`
-      message += `*Execution Summary:*\n`
-      message += `• Orders placed: ${result.ordersPlaced}/${result.ordersTotal}\n`
-      message += `• Total volume: ${formatCurrency(result.totalVolume)}\n`
-      message += `• Avg. fill price: $${result.avgFillPrice.toFixed(2)}\n`
-      message += `• Slippage: ${result.slippageBps.toFixed(1)} bps\n\n`
+      // Store job ID in session for status tracking
+      if (ctx.session) {
+        ctx.session.executionJobId = approvalResult.jobId
+        ctx.session.executingTradeCardId = tradeCardId
+      }
       
-      message += `*Position Details:*\n`
-      message += `• Position ID: \`${result.positionId}\`\n`
-      message += `• Margin used: ${formatCurrency(result.marginUsed)}\n`
-      message += `• Break-even: $${result.breakEven.toFixed(2)}\n\n`
-      
-      message += `*What's Next:*\n`
-      message += `• Monitor position with /positions\n`
-      message += `• You'll receive alerts for fills and SL/TP\n`
-      message += `• Use /panic in emergencies\n\n`
-      
-      message += `_Trade Card ID: ${tradeCardId}_`
+      // Show initial execution message
+      let message = `✅ *Trade Approved!*\n\n`
+      message += `📤 *Executing Order...*\n\n`
+      message += `• Trade Card: \`${tradeCardId}\`\n`
+      message += `• Amount: ${formatCurrency(amount)}\n`
+      message += `• Job ID: \`${approvalResult.jobId}\`\n\n`
+      message += `⏳ *Status:* Submitting to exchange...\n\n`
+      message += `_You'll receive updates as the order executes._`
       
       await ctx.editMessageText(message, {
         parse_mode: 'Markdown',
         reply_markup: {
           inline_keyboard: [[
-            { text: 'View Position', callback_data: `pos_view_${result.positionId}` },
-            { text: 'Done', callback_data: 'tc_done' }
+            { text: '🔄 Refresh Status', callback_data: `job_status_${approvalResult.jobId}` },
+            { text: '📊 View Positions', callback_data: 'positions_list' }
           ]]
         }
       })
@@ -261,24 +266,61 @@ export class ApprovalFlow {
         delete ctx.session.approvalFlow
       }
       
-      logger.info('Trade executed', {
+      logger.info({
         userId: ctx.session?.userId,
         tradeCardId,
         amount,
-        positionId: result.positionId
-      })
+        jobId: approvalResult.jobId
+      }, 'Trade approved and queued for execution')
+      
     } catch (error) {
-      logger.error('Execution failed:', error)
+      logger.error({ error }, 'Trade approval failed')
+      
+      // Handle specific error types
+      let errorMessage = 'Unknown error'
+      let showRetry = true
+      
+      if ((error as any).response?.data?.code) {
+        const errorCode = (error as any).response.data.code
+        const errorDetails = (error as any).response.data.message
+        
+        switch (errorCode) {
+          case 'POLICY_VIOLATION':
+            errorMessage = `Policy violation: ${errorDetails}`
+            showRetry = false
+            break
+          case 'INSUFFICIENT_BALANCE':
+            errorMessage = 'Insufficient balance for this trade'
+            showRetry = false
+            break
+          case 'TRADE_CARD_NOT_FOUND':
+            errorMessage = 'Trade card expired or not found'
+            showRetry = false
+            break
+          case 'CONFIRMATION_REQUIRED':
+            errorMessage = 'Additional confirmation required'
+            showRetry = true
+            break
+          default:
+            errorMessage = errorDetails || errorMessage
+        }
+      } else if ((error as any).message) {
+        errorMessage = (error as any).message
+      }
+      
       await ctx.editMessageText(
-        `*Trade Execution Failed*\n\n` +
-        `Error: ${(error as any).message || 'Unknown error'}\n\n` +
-        `Please try again or contact support.`,
+        `❌ *Trade Approval Failed*\n\n` +
+        `Error: ${errorMessage}\n\n` +
+        `${showRetry ? 'You can try again or cancel.' : 'Please review and try with a different opportunity.'}`,
         {
           parse_mode: 'Markdown',
           reply_markup: {
-            inline_keyboard: [[
-              { text: 'Try Again', callback_data: `tc_amount_${tradeCardId}` },
-              { text: 'Cancel', callback_data: `tc_cancel_${tradeCardId}` }
+            inline_keyboard: showRetry ? [[
+              { text: '🔄 Try Again', callback_data: `tc_amount_${tradeCardId}` },
+              { text: '❌ Cancel', callback_data: `tc_cancel_${tradeCardId}` }
+            ]] : [[
+              { text: '📊 View Other Opportunities', callback_data: 'opportunities_list' },
+              { text: '✅ Done', callback_data: 'tc_done' }
             ]]
           }
         }

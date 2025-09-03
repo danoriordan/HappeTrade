@@ -32,7 +32,7 @@ const subscriptionChannels = [
 export const wsRoutes: FastifyPluginAsync = async (fastify) => {
   // WebSocket endpoint
   fastify.get('/', { websocket: true }, (connection, request) => {
-    const ws = connection.socket;
+    const ws = connection as unknown as WebSocket;
     
     // Authenticate WebSocket connection
     const token = request.headers.authorization?.replace('Bearer ', '');
@@ -106,8 +106,8 @@ export const wsRoutes: FastifyPluginAsync = async (fastify) => {
       });
 
       // Handle errors
-      ws.on('error', (error) => {
-        logger.error(`WebSocket error for client ${clientId}:`, error);
+      ws.on('error', (error: Error) => {
+        logger.error({ error, clientId }, 'WebSocket error for client');
         clients.delete(clientId);
       });
     });
@@ -136,7 +136,7 @@ export const wsRoutes: FastifyPluginAsync = async (fastify) => {
       const data = JSON.parse(message);
       await broadcastToChannel(channel, data);
     } catch (error) {
-      logger.error('Error broadcasting message:', error);
+      logger.error({ error }, 'Error broadcasting message');
     }
   });
 
@@ -226,7 +226,7 @@ async function broadcastToChannel(channel: string, data: any) {
           }));
         }
       } catch (error) {
-        logger.error(`Error sending to client ${client.id}:`, error);
+        logger.error({ error, clientId: client.id }, 'Error sending to client');
       }
     }
   });

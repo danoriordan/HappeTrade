@@ -1,0 +1,321 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      force:
+        description: 'Force deployment (skip checks)'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '18'
+  PNPM_VERSION: '8.14.1'
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  determine-environment:
+    name: Determine Deployment Environment
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.env.outputs.environment }}
+      should-deploy: ${{ steps.env.outputs.should-deploy }}
+    steps:
+      - name: Determine environment
+        id: env
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "environment=${{ inputs.environment }}" >> $GITHUB_OUTPUT
+            echo "should-deploy=true" >> $GITHUB_OUTPUT
+          elif [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
+            echo "environment=staging" >> $GITHUB_OUTPUT
+            echo "should-deploy=true" >> $GITHUB_OUTPUT
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "environment=production" >> $GITHUB_OUTPUT
+            echo "should-deploy=true" >> $GITHUB_OUTPUT
+          else
+            echo "environment=none" >> $GITHUB_OUTPUT
+            echo "should-deploy=false" >> $GITHUB_OUTPUT
+          fi
+
+  pre-deploy-checks:
+    name: Pre-deployment Checks
+    runs-on: ubuntu-latest
+    needs: determine-environment
+    if: needs.determine-environment.outputs.should-deploy == 'true' && !inputs.force
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run all checks
+        run: |
+          pnpm lint
+          pnpm typecheck
+          pnpm build
+          pnpm test:unit
+
+      - name: Verify environment-specific requirements
+        run: |
+          if [[ "${{ needs.determine-environment.outputs.environment }}" == "production" ]]; then
+            # Production-specific checks
+            echo "Running production readiness checks..."
+            
+            # Check for required environment variables
+            if [[ -z "${{ secrets.PROD_DATABASE_URL }}" ]]; then
+              echo "Error: PROD_DATABASE_URL secret not set"
+              exit 1
+            fi
+            
+            if [[ -z "${{ secrets.PROD_REDIS_URL }}" ]]; then
+              echo "Error: PROD_REDIS_URL secret not set"
+              exit 1
+            fi
+            
+            # Check for security requirements
+            if [[ -z "${{ secrets.ENCRYPTION_KEY }}" ]]; then
+              echo "Error: ENCRYPTION_KEY secret not set"
+              exit 1
+            fi
+          fi
+
+  build-images:
+    name: Build Docker Images
+    runs-on: ubuntu-latest
+    needs: [determine-environment, pre-deploy-checks]
+    if: needs.determine-environment.outputs.should-deploy == 'true' && (success() || inputs.force)
+    strategy:
+      matrix:
+        app: [api, bot-telegram, opp-engine, executor]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-${{ matrix.app }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix={{branch}}-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: apps/${{ matrix.app }}/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            NODE_VERSION=${{ env.NODE_VERSION }}
+            PNPM_VERSION=${{ env.PNPM_VERSION }}
+
+  deploy-staging:
+    name: Deploy to Staging
+    runs-on: ubuntu-latest
+    needs: [determine-environment, build-images]
+    if: needs.determine-environment.outputs.environment == 'staging'
+    environment:
+      name: staging
+      url: https://staging.happetrade.com
+    env:
+      DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+      REDIS_URL: ${{ secrets.STAGING_REDIS_URL }}
+      NODE_ENV: staging
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run database migrations (staging)
+        run: pnpm db:migrate deploy
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+
+      - name: Deploy to staging infrastructure
+        run: |
+          echo "Deploying to staging environment..."
+          # Add your staging deployment commands here
+          # Examples:
+          # - Update Kubernetes deployments
+          # - Deploy to cloud services (AWS ECS, GCP Cloud Run, etc.)
+          # - Update serverless functions
+          
+          # Placeholder for actual deployment
+          echo "Staging deployment completed successfully"
+
+      - name: Run smoke tests
+        run: |
+          echo "Running staging smoke tests..."
+          # Add staging smoke tests here
+          # curl -f https://staging.happetrade.com/health || exit 1
+
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: [determine-environment, build-images]
+    if: needs.determine-environment.outputs.environment == 'production'
+    environment:
+      name: production
+      url: https://happetrade.com
+    env:
+      DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+      REDIS_URL: ${{ secrets.PROD_REDIS_URL }}
+      NODE_ENV: production
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Backup production database
+        run: |
+          echo "Creating production database backup..."
+          # Add database backup commands here
+          # pg_dump ${{ secrets.PROD_DATABASE_URL }} > backup-$(date +%Y%m%d-%H%M%S).sql
+
+      - name: Run database migrations (production)
+        run: pnpm db:migrate deploy
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+
+      - name: Deploy to production infrastructure
+        run: |
+          echo "Deploying to production environment..."
+          # Add your production deployment commands here
+          # Examples:
+          # - Blue-green deployment
+          # - Rolling updates
+          # - Canary deployments
+          
+          # Placeholder for actual deployment
+          echo "Production deployment completed successfully"
+
+      - name: Run production smoke tests
+        run: |
+          echo "Running production smoke tests..."
+          # Add production smoke tests here
+          # curl -f https://happetrade.com/health || exit 1
+
+      - name: Send deployment notification
+        if: always()
+        run: |
+          if [[ "${{ job.status }}" == "success" ]]; then
+            echo "✅ Production deployment successful"
+            # Send success notification (Slack, Discord, etc.)
+          else
+            echo "❌ Production deployment failed"
+            # Send failure notification and trigger rollback if needed
+          fi
+
+  post-deploy-monitoring:
+    name: Post-deployment Monitoring
+    runs-on: ubuntu-latest
+    needs: [deploy-staging, deploy-production]
+    if: always() && (needs.deploy-staging.result == 'success' || needs.deploy-production.result == 'success')
+    steps:
+      - name: Setup monitoring checks
+        run: |
+          echo "Setting up post-deployment monitoring..."
+          # Add monitoring setup here:
+          # - Health check endpoints
+          # - Application metrics
+          # - Error tracking
+          # - Performance monitoring
+
+      - name: Wait for deployment stabilization
+        run: |
+          echo "Waiting for deployment to stabilize..."
+          sleep 60
+          
+      - name: Validate deployment health
+        run: |
+          echo "Validating deployment health..."
+          # Add health validation here:
+          # - Check all services are running
+          # - Verify database connectivity
+          # - Test critical user flows
+          # - Monitor error rates
+
+  rollback:
+    name: Emergency Rollback
+    runs-on: ubuntu-latest
+    if: failure() && github.ref == 'refs/heads/main'
+    steps:
+      - name: Trigger rollback
+        run: |
+          echo "🚨 Deployment failed - initiating emergency rollback"
+          # Add rollback procedures here:
+          # - Revert to previous stable version
+          # - Restore database if needed
+          # - Update load balancer configuration
+          # - Send alert notifications

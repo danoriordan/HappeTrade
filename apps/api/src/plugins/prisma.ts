@@ -3,11 +3,6 @@ import fp from 'fastify-plugin';
 import { PrismaClient } from '@prisma/client';
 import { logger } from '@happetrade/shared-utils';
 
-declare module 'fastify' {
-  interface FastifyInstance {
-    prisma: PrismaClient;
-  }
-}
 
 const prismaPlugin: FastifyPluginAsync = async (fastify) => {
   const prisma = new PrismaClient({

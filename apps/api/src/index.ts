@@ -1,7 +1,15 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { buildServer } from './server.js';
 import { logger } from '@happetrade/shared-utils';
 import { validateEnv } from './config/env.js';
+
+// Load environment variables from .env file
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const envPath = path.join(__dirname, '..', '.env');
+dotenv.config({ path: envPath, override: true });
 
 const start = async () => {
   try {
@@ -28,7 +36,7 @@ const start = async () => {
         logger.info('Server closed successfully');
         process.exit(0);
       } catch (error) {
-        logger.error('Error during graceful shutdown:', error);
+        logger.error({ error }, 'Error during graceful shutdown');
         process.exit(1);
       }
     };
@@ -37,7 +45,8 @@ const start = async () => {
     process.on('SIGINT', () => gracefulShutdown('SIGINT'));
     
   } catch (error) {
-    logger.error('Failed to start server:', error);
+    console.error('Full error:', error);
+    logger.error({ error }, 'Failed to start server');
     process.exit(1);
   }
 };

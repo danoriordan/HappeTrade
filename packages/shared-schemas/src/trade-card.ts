@@ -5,7 +5,7 @@ import {
   SymbolSchema,
   PercentageSchema,
   LeverageSchema
-} from './common';
+} from './common.js';
 
 // Grid parameters for NEUTRAL_GRID playbook
 export const GridParamsSchema = z.object({

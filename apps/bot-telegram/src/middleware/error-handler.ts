@@ -6,12 +6,15 @@ export const errorHandler: ErrorHandler<MyContext> = async (err) => {
   const ctx = err.ctx
   const error = err.error
   
-  logger.error('Error in bot handler:', {
-    error: error.message,
-    stack: error.stack,
+  const errorMessage = error instanceof Error ? error.message : String(error)
+  const errorStack = error instanceof Error ? error.stack : undefined
+  
+  logger.error({
+    error: errorMessage,
+    stack: errorStack,
     update: ctx.update,
     from: ctx.from?.id
-  })
+  }, 'Error in bot handler')
   
   // Try to notify user about the error
   try {
@@ -24,6 +27,6 @@ export const errorHandler: ErrorHandler<MyContext> = async (err) => {
       )
     }
   } catch (notifyError) {
-    logger.error('Failed to notify user about error:', notifyError)
+    logger.error({ error: notifyError }, 'Failed to notify user about error')
   }
 }

@@ -74,7 +74,7 @@ export async function handleSettingsCallbacks(
     case 'language_es':
     case 'language_zh':
     case 'language_ja':
-      const lang = action.split('_')[1]
+      const lang = action.split('_')[1] || 'en'
       ctx.session.settings.language = lang
       await ctx.answerCallbackQuery(`Language set to ${lang.toUpperCase()}`)
       await updateSettingsMessage(ctx)
@@ -115,7 +115,7 @@ export async function handleSettingsCallbacks(
     case 'tz_CET':
     case 'tz_JST':
     case 'tz_CST':
-      const tz = action.split('_')[1]
+      const tz = action.split('_')[1] || 'UTC'
       ctx.session.settings.timezone = tz
       await ctx.answerCallbackQuery(`Timezone set to ${tz}`)
       await updateSettingsMessage(ctx)

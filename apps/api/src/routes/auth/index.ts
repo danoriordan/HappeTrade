@@ -13,8 +13,8 @@ const loginSchema = z.object({
 const registerSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8),
-  name: z.string().min(1),
-  telegramId: z.string().optional(),
+  telegramId: z.string().optional(), // Make optional for dev/admin users
+  telegramUsername: z.string().optional(),
 });
 
 const refreshTokenSchema = z.object({
@@ -32,10 +32,10 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
         properties: {
           email: { type: 'string', format: 'email' },
           password: { type: 'string', minLength: 8 },
-          name: { type: 'string', minLength: 1 },
+          telegramUsername: { type: 'string' },
           telegramId: { type: 'string' },
         },
-        required: ['email', 'password', 'name'],
+        required: ['email', 'password'],
       },
       response: {
         201: {
@@ -50,7 +50,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
                   properties: {
                     id: { type: 'string' },
                     email: { type: 'string' },
-                    name: { type: 'string' },
+                    telegramUsername: { type: 'string' },
                     role: { type: 'string' },
                   },
                 },
@@ -75,24 +75,24 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       throw new ApiError(409, 'USER_EXISTS', 'User with this email already exists');
     }
 
-    // Hash password
+    // For MVP, store hashed password in Redis (in production, use a proper auth system)
     const passwordHash = await bcrypt.hash(body.password, env.BCRYPT_ROUNDS);
+    await fastify.redis.set(`user:password:${body.email}`, passwordHash);
 
     // Create user
     const user = await fastify.prisma.user.create({
       data: {
         id: `usr_${nanoid()}`,
         email: body.email,
-        passwordHash,
-        name: body.name,
-        telegramId: body.telegramId,
-        role: 'user',
+        telegramId: body.telegramId || `temp_${nanoid()}`, // Temporary ID for non-Telegram users
+        telegramUsername: body.telegramUsername,
+        role: 'USER',
         isActive: true,
       },
       select: {
         id: true,
         email: true,
-        name: true,
+        telegramUsername: true,
         role: true,
       },
     });
@@ -102,11 +102,11 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       data: {
         id: `pol_${nanoid()}`,
         userId: user.id,
-        riskLevel: 'low',
+        riskLevel: 'LOW',
         dailyLossLimitPct: 0.02,
         perTradeCapPct: 0.02,
         maxLeverage: 2,
-        allowedPlaybooks: ['neutral_grid'],
+        allowedPlaybooks: ['NEUTRAL_GRID'],
         makerBias: true,
         fundingCeilingBp: 8,
         slippageBps: 10,
@@ -125,15 +125,12 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       { expiresIn: env.JWT_REFRESH_EXPIRES_IN }
     );
 
-    // Store refresh token
-    await fastify.prisma.refreshToken.create({
-      data: {
-        id: `rt_${nanoid()}`,
-        token: refreshToken,
-        userId: user.id,
-        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30 days
-      },
-    });
+    // Store refresh token in Redis
+    await fastify.redis.setex(
+      `refresh:${user.id}:${refreshToken}`,
+      7 * 24 * 60 * 60, // 7 days in seconds
+      JSON.stringify({ userId: user.id, createdAt: new Date().toISOString() })
+    );
 
     // Audit log
     await fastify.prisma.audit.create({
@@ -185,7 +182,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
                   properties: {
                     id: { type: 'string' },
                     email: { type: 'string' },
-                    name: { type: 'string' },
+                    telegramUsername: { type: 'string' },
                     role: { type: 'string' },
                   },
                 },
@@ -197,7 +194,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
     },
-  }, async (request, reply) => {
+  }, async (request) => {
     const body = loginSchema.parse(request.body);
     const env = getEnv();
 
@@ -207,9 +204,8 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       select: {
         id: true,
         email: true,
-        name: true,
+        telegramUsername: true,
         role: true,
-        passwordHash: true,
         isActive: true,
       },
     });
@@ -218,8 +214,13 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
     }
 
-    // Verify password
-    const validPassword = await bcrypt.compare(body.password, user.passwordHash);
+    // Verify password from Redis (in production, use a proper auth system)
+    const storedHash = await fastify.redis.get(`user:password:${body.email}`);
+    if (!storedHash) {
+      throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+    }
+    
+    const validPassword = await bcrypt.compare(body.password, storedHash);
     if (!validPassword) {
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
     }
@@ -235,21 +236,18 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       { expiresIn: env.JWT_REFRESH_EXPIRES_IN }
     );
 
-    // Store refresh token
-    await fastify.prisma.refreshToken.create({
-      data: {
-        id: `rt_${nanoid()}`,
-        token: refreshToken,
-        userId: user.id,
-        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-      },
-    });
+    // Store refresh token in Redis
+    await fastify.redis.setex(
+      `refresh:${user.id}:${refreshToken}`,
+      7 * 24 * 60 * 60, // 7 days in seconds
+      JSON.stringify({ userId: user.id, createdAt: new Date().toISOString() })
+    );
 
-    // Update last login
-    await fastify.prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date() },
-    });
+    // Store last login in Redis
+    await fastify.redis.set(
+      `user:lastLogin:${user.id}`,
+      new Date().toISOString()
+    );
 
     // Audit log
     await fastify.prisma.audit.create({
@@ -266,7 +264,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     // Remove password hash from response
-    const { passwordHash, ...userWithoutPassword } = user;
+    const userWithoutPassword = user;
 
     return {
       success: true,
@@ -306,7 +304,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
     },
-  }, async (request, reply) => {
+  }, async (request) => {
     const body = refreshTokenSchema.parse(request.body);
     const env = getEnv();
 
@@ -317,15 +315,9 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
         throw new ApiError(401, 'INVALID_TOKEN', 'Invalid refresh token');
       }
 
-      // Check if refresh token exists and is valid
-      const storedToken = await fastify.prisma.refreshToken.findFirst({
-        where: {
-          token: body.refreshToken,
-          userId: decoded.id,
-          expiresAt: { gt: new Date() },
-          revokedAt: null,
-        },
-      });
+      // Check if refresh token exists in Redis
+      const tokenKey = `refresh:${decoded.id}:${body.refreshToken}`;
+      const storedToken = await fastify.redis.get(tokenKey);
 
       if (!storedToken) {
         throw new ApiError(401, 'INVALID_TOKEN', 'Invalid or expired refresh token');
@@ -358,20 +350,14 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       );
 
       // Revoke old refresh token
-      await fastify.prisma.refreshToken.update({
-        where: { id: storedToken.id },
-        data: { revokedAt: new Date() },
-      });
+      await fastify.redis.del(tokenKey);
 
-      // Store new refresh token
-      await fastify.prisma.refreshToken.create({
-        data: {
-          id: `rt_${nanoid()}`,
-          token: newRefreshToken,
-          userId: user.id,
-          expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-        },
-      });
+      // Store new refresh token in Redis
+      await fastify.redis.setex(
+        `refresh:${user.id}:${newRefreshToken}`,
+        7 * 24 * 60 * 60, // 7 days in seconds
+        JSON.stringify({ userId: user.id, createdAt: new Date().toISOString() })
+      );
 
       return {
         success: true,
@@ -383,6 +369,72 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     } catch (error) {
       throw new ApiError(401, 'INVALID_TOKEN', 'Invalid refresh token');
     }
+  });
+
+  // Get current user
+  fastify.get('/me', {
+    schema: {
+      tags: ['auth'],
+      summary: 'Get current user from token',
+      security: [{ bearerAuth: [] }],
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            data: {
+              type: 'object',
+              properties: {
+                user: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    email: { type: 'string' },
+                    telegramUsername: { type: 'string', nullable: true },
+                    telegramId: { type: 'string', nullable: true },
+                    role: { type: 'string' },
+                    name: { type: 'string', nullable: true },
+                    isActive: { type: 'boolean' },
+                    createdAt: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    preHandler: [fastify.authenticate],
+  }, async (request) => {
+    const userFromToken = request.user as any;
+
+    // Get full user details from database
+    const user = await fastify.prisma.user.findUnique({
+      where: { id: userFromToken.id },
+      select: {
+        id: true,
+        email: true,
+        telegramUsername: true,
+        telegramId: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    if (!user) {
+      throw new ApiError(404, 'USER_NOT_FOUND', 'User not found');
+    }
+
+    return {
+      success: true,
+      data: {
+        user: {
+          ...user,
+          name: user.telegramUsername || user.email, // Provide a name field for frontend compatibility
+        },
+      },
+    };
   });
 
   // Logout
@@ -409,27 +461,22 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const body = refreshTokenSchema.parse(request.body);
 
-    // Revoke refresh token
-    await fastify.prisma.refreshToken.updateMany({
-      where: {
-        token: body.refreshToken,
-        userId: request.user!.id,
-        revokedAt: null,
-      },
-      data: { revokedAt: new Date() },
-    });
+    // Revoke refresh token from Redis
+    const user = request.user as any;
+    const tokenKey = `refresh:${user.id}:${body.refreshToken}`;
+    await fastify.redis.del(tokenKey);
 
     // Audit log
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: user.id,
         action: 'USER_LOGOUT',
         entity: 'user',
-        entityId: request.user!.id,
+        entityId: user.id,
         ipAddress: request.ip,
         userAgent: request.headers['user-agent'],
       },

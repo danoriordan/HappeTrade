@@ -19,15 +19,15 @@ class ApiClient {
     // Request interceptor for logging
     this.client.interceptors.request.use(
       (req) => {
-        logger.debug('API Request:', {
+        logger.debug({
           method: req.method,
           url: req.url,
           params: req.params
-        })
+        }, 'API Request')
         return req
       },
       (error) => {
-        logger.error('API Request Error:', error)
+        logger.error({ error }, 'API Request Error')
         return Promise.reject(error)
       }
     )
@@ -36,11 +36,11 @@ class ApiClient {
     this.client.interceptors.response.use(
       (res) => res,
       (error) => {
-        logger.error('API Response Error:', {
+        logger.error({
           status: error.response?.status,
           data: error.response?.data,
           url: error.config?.url
-        })
+        }, 'API Response Error')
         return Promise.reject(error)
       }
     )
@@ -63,11 +63,21 @@ class ApiClient {
     return data
   }
   
-  async executeTrade(tradeCardId: string, amount: number, userId: string): Promise<any> {
-    const { data } = await this.client.post(`/trade-cards/${tradeCardId}/execute`, {
+  async approveTradeCard(tradeCardId: string, amount: number, userId: string, confirmationCode?: string): Promise<any> {
+    const { data } = await this.client.post(`/trade-cards/${tradeCardId}/approve`, {
       amount,
-      userId
+      confirmationCode
     })
+    return data
+  }
+  
+  async executeTrade(tradeCardId: string): Promise<any> {
+    const { data } = await this.client.post(`/trade-cards/${tradeCardId}/execute`)
+    return data
+  }
+  
+  async getJobStatus(jobId: string): Promise<any> {
+    const { data } = await this.client.get(`/jobs/${jobId}/status`)
     return data
   }
   
@@ -122,6 +132,16 @@ class ApiClient {
   
   async connectExchange(userId: string, credentials: any): Promise<any> {
     const { data } = await this.client.post(`/users/${userId}/connect`, credentials)
+    return data
+  }
+  
+  async getPosition(positionId: string): Promise<any> {
+    const { data } = await this.client.get(`/positions/${positionId}`)
+    return data
+  }
+  
+  async getJobDetails(jobId: string): Promise<any> {
+    const { data } = await this.client.get(`/jobs/${jobId}`)
     return data
   }
 }

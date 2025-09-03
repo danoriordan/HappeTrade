@@ -2,23 +2,22 @@ import WebSocket from 'ws';
 import {
   createLogger,
   sleep,
-  validateWebhookSignature
+  generateHmacSignature
 } from '@happetrade/shared-utils';
 import {
   BlofinConfig,
-  BlofinWebSocketMessage,
   BlofinTicker,
   BlofinOrderBook,
   BlofinTrade,
   BlofinOrder,
   BlofinPosition,
   BlofinBalance
-} from './types';
+} from './types.js';
 import {
   BLOFIN_ENDPOINTS,
   BLOFIN_WS_CHANNELS,
   BLOFIN_DEFAULT_SETTINGS
-} from './constants';
+} from './constants.js';
 
 const logger = createLogger('BlofinWebSocketClient');
 
@@ -50,13 +49,24 @@ export class BlofinWebSocketClient {
         logger.info({ action: 'websocket_connected', url: wsUrl });
         this.isConnected = true;
         this.reconnectAttempts = 0;
-        this.authenticate();
         this.startPing();
         
-        // Resubscribe to channels
-        for (const channel of this.subscriptions) {
-          this.subscribe(channel);
-        }
+        // Set up one-time authentication handler
+        const authHandler = () => {
+          // Resubscribe to channels after authentication
+          for (const channel of this.subscriptions) {
+            const [channelName, paramsStr] = channel.split(':');
+            if (channelName) {
+              const params = paramsStr ? JSON.parse(paramsStr) : undefined;
+              this.subscribe(channelName, params);
+            }
+          }
+          // Remove the handler after use
+          this.off('authenticated', authHandler);
+        };
+        
+        this.on('authenticated', authHandler);
+        this.authenticate();
         
         resolve();
       });
@@ -100,9 +110,9 @@ export class BlofinWebSocketClient {
   private authenticate(): void {
     const timestamp = Date.now().toString();
     const signString = `${timestamp}websocket_login`;
-    const signature = validateWebhookSignature(
-      signString,
+    const signature = generateHmacSignature(
       this.config.secretKey,
+      signString,
       'sha256'
     );
     
@@ -115,6 +125,8 @@ export class BlofinWebSocketClient {
         sign: signature
       }]
     });
+    
+    logger.info({ action: 'websocket_auth_sent' });
   }
 
   /**
@@ -167,10 +179,46 @@ export class BlofinWebSocketClient {
    */
   private handleMessage(data: string): void {
     try {
-      const message = JSON.parse(data) as BlofinWebSocketMessage;
+      const message = JSON.parse(data) as any;
       
       // Handle pong
-      if ((message as any).event === 'pong') {
+      if (message.event === 'pong') {
+        return;
+      }
+      
+      // Handle login response
+      if (message.event === 'login') {
+        if (message.code === '0') {
+          logger.info({ action: 'websocket_authenticated' });
+          this.emit('authenticated');
+        } else {
+          logger.error({
+            action: 'websocket_auth_failed',
+            code: message.code,
+            msg: message.msg
+          });
+          this.emit('auth_failed', message.msg);
+        }
+        return;
+      }
+      
+      // Handle subscription response
+      if (message.event === 'subscribe') {
+        logger.info({
+          action: 'websocket_subscribed',
+          channel: message.arg?.channel
+        });
+        this.emit('subscribed', message.arg);
+        return;
+      }
+      
+      // Handle unsubscription response
+      if (message.event === 'unsubscribe') {
+        logger.info({
+          action: 'websocket_unsubscribed',
+          channel: message.arg?.channel
+        });
+        this.emit('unsubscribed', message.arg);
         return;
       }
       
@@ -178,23 +226,28 @@ export class BlofinWebSocketClient {
       if (message.event === 'error') {
         logger.error({
           action: 'websocket_message_error',
-          error: message.data
+          code: message.code,
+          msg: message.msg
         });
+        this.emit('error', { code: message.code, msg: message.msg });
         return;
       }
       
-      // Emit to handlers
-      const handlers = this.handlers.get(message.channel);
-      if (handlers) {
-        for (const handler of handlers) {
-          try {
-            handler(message.data);
-          } catch (error) {
-            logger.error({
-              action: 'handler_error',
-              channel: message.channel,
-              error: (error as Error).message
-            });
+      // Handle data messages
+      if (message.arg && message.data) {
+        const channel = message.arg.channel;
+        const handlers = this.handlers.get(channel);
+        if (handlers) {
+          for (const handler of handlers) {
+            try {
+              handler(message.data);
+            } catch (error) {
+              logger.error({
+                action: 'handler_error',
+                channel,
+                error: (error as Error).message
+              });
+            }
           }
         }
       }
@@ -340,5 +393,25 @@ export class BlofinWebSocketClient {
    */
   getConnectionStatus(): boolean {
     return this.isConnected;
+  }
+  
+  /**
+   * Emit events to external listeners
+   */
+  private emit(event: string, data?: any): void {
+    const handlers = this.handlers.get(event);
+    if (handlers) {
+      for (const handler of handlers) {
+        try {
+          handler(data);
+        } catch (error) {
+          logger.error({
+            action: 'event_handler_error',
+            event,
+            error: (error as Error).message
+          });
+        }
+      }
+    }
   }
 }

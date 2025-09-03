@@ -1,5 +1,5 @@
 import { BlofinClient } from '@happetrade/adapters-blofin';
-import { RiskPolicy } from '@happetrade/core-policy';
+import { Policy } from '@happetrade/shared-schemas';
 import { logger } from '@happetrade/shared-utils';
 import { 
   GridParameters, 
@@ -18,7 +18,7 @@ export class NeutralGridStrategy {
     symbol: string,
     regime: MarketRegime,
     investment: number,
-    policy: RiskPolicy
+    policy: Policy
   ): Promise<GridAnalysis | null> {
     try {
       // Check if regime is suitable for grid trading
@@ -85,8 +85,8 @@ export class NeutralGridStrategy {
     symbol: string,
     regime: MarketRegime
   ): Promise<{ upper: number; lower: number }> {
-    const ticker = await this.blofinClient.rest.getTicker(symbol);
-    const currentPrice = parseFloat(ticker.last);
+    const marketData = await this.blofinClient.getMarketData(symbol);
+    const currentPrice = marketData.ticker.lastPrice;
     const atrMultiplier = regime.confidence > 0.7 ? 2 : 2.5;
     
     if (regime.type === 'SIDEWAYS' && regime.metrics.supportLevels.length > 0 && regime.metrics.resistanceLevels.length > 0) {
@@ -194,7 +194,7 @@ export class NeutralGridStrategy {
 
   private calculateEstimates(
     params: GridParameters,
-    levels: GridLevel[]
+    _levels: GridLevel[]
   ): GridEstimates {
     const { upperBound, lowerBound, gridCount, leverage, totalInvestment } = params;
     
@@ -237,10 +237,10 @@ export class NeutralGridStrategy {
 
   private analyzeRisk(
     params: GridParameters,
-    levels: GridLevel[],
+    _levels: GridLevel[],
     regime: MarketRegime
   ): GridRiskMetrics {
-    const { upperBound, lowerBound, stopLoss, leverage } = params;
+    const { lowerBound, stopLoss, leverage } = params;
     
     // Maximum drawdown if stop loss hits
     const maxDrawdown = stopLoss

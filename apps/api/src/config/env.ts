@@ -45,7 +45,7 @@ const envSchema = z.object({
   // Security
   BCRYPT_ROUNDS: z.coerce.number().default(10),
   API_KEY_PREFIX: z.string().default('hpt_'),
-  SESSION_SECRET: z.string().min(32),
+  SESSION_SECRET: z.string().min(32).optional(),
   
   // Monitoring
   METRICS_ENABLED: z.coerce.boolean().default(false),

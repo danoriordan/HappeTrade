@@ -32,21 +32,36 @@ Ready to begin? Use /connect to link your exchange account.
       
       if (!user) {
         // Create new user
-        user = await prisma.user.create({
-          data: {
-            telegramId: ctx.from.id.toString(),
-            telegramUsername: ctx.from.username,
-            firstName: ctx.from.first_name,
-            lastName: ctx.from.last_name
+        try {
+          user = await prisma.user.create({
+            data: {
+              telegramId: ctx.from.id.toString(),
+              telegramUsername: ctx.from.username
+            }
+          })
+          
+          logger.info({ userId: user.id, telegramId: ctx.from.id }, 'New user created')
+        } catch (createError: any) {
+          // If unique constraint error, try to find the user again
+          if (createError.code === 'P2002') {
+            user = await prisma.user.findUnique({
+              where: { telegramId: ctx.from.id.toString() }
+            })
+            logger.info({ userId: user?.id, telegramId: ctx.from.id }, 'User already exists')
+          } else {
+            throw createError
           }
-        })
-        
-        logger.info('New user created', { userId: user.id, telegramId: ctx.from.id })
+        }
       }
       
-      ctx.session.userId = user.id
+      if (user) {
+        ctx.session.userId = user.id
+        logger.info({ userId: user.id, telegramId: ctx.from.id }, 'User session initialized')
+      }
     } catch (error) {
-      logger.error('Failed to create/find user:', error)
+      logger.error({ error }, 'Failed to create/find user')
+      await ctx.reply('Sorry, there was an error setting up your account. Please try again.')
+      return
     }
   }
   

@@ -6,7 +6,6 @@ import { ApiError } from '../../plugins/error-handler.js';
 import { getEnv } from '../../config/env.js';
 
 const updateUserSchema = z.object({
-  name: z.string().min(1).optional(),
   telegramId: z.string().optional(),
   telegramUsername: z.string().optional(),
 });
@@ -17,9 +16,12 @@ const changePasswordSchema = z.object({
 });
 
 const createApiKeySchema = z.object({
-  name: z.string().min(1),
-  scopes: z.array(z.string()).default(['read']),
-  expiresIn: z.number().default(90), // days
+  exchange: z.string().default('blofin'),
+  environment: z.enum(['DEMO', 'PRODUCTION']),
+  scope: z.enum(['READ_ONLY', 'TRADING']),
+  apiKey: z.string(),
+  secretKey: z.string(),
+  passphrase: z.string().optional(),
 });
 
 export const userRoutes: FastifyPluginAsync = async (fastify) => {
@@ -39,13 +41,11 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
               properties: {
                 id: { type: 'string' },
                 email: { type: 'string' },
-                name: { type: 'string' },
                 role: { type: 'string' },
                 telegramId: { type: 'string' },
                 telegramUsername: { type: 'string' },
                 isActive: { type: 'boolean' },
                 createdAt: { type: 'string' },
-                lastLoginAt: { type: 'string' },
               },
             },
           },
@@ -53,19 +53,17 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const user = await fastify.prisma.user.findUnique({
-      where: { id: request.user!.id },
+      where: { id: (request.user as any).id },
       select: {
         id: true,
         email: true,
-        name: true,
         role: true,
         telegramId: true,
         telegramUsername: true,
         isActive: true,
         createdAt: true,
-        lastLoginAt: true,
       },
     });
 
@@ -88,7 +86,6 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
       body: {
         type: 'object',
         properties: {
-          name: { type: 'string', minLength: 1 },
           telegramId: { type: 'string' },
           telegramUsername: { type: 'string' },
         },
@@ -103,7 +100,6 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
               properties: {
                 id: { type: 'string' },
                 email: { type: 'string' },
-                name: { type: 'string' },
                 role: { type: 'string' },
                 telegramId: { type: 'string' },
                 telegramUsername: { type: 'string' },
@@ -114,16 +110,15 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const body = updateUserSchema.parse(request.body);
 
     const user = await fastify.prisma.user.update({
-      where: { id: request.user!.id },
+      where: { id: (request.user as any).id },
       data: body,
       select: {
         id: true,
         email: true,
-        name: true,
         role: true,
         telegramId: true,
         telegramUsername: true,
@@ -134,7 +129,7 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         action: 'USER_UPDATED',
         entity: 'user',
         entityId: user.id,
@@ -175,14 +170,14 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const body = changePasswordSchema.parse(request.body);
     const env = getEnv();
 
     // Get user with password hash
     const user = await fastify.prisma.user.findUnique({
-      where: { id: request.user!.id },
-      select: { passwordHash: true },
+      where: { id: (request.user as any).id },
+      select: { id: true },
     });
 
     if (!user) {
@@ -190,37 +185,42 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     // Verify current password
-    const validPassword = await bcrypt.compare(body.currentPassword, user.passwordHash);
+    // Get password from Redis
+    const storedHash = await fastify.redis.get(`user:password:${(request.user as any).email}`);
+    if (!storedHash) {
+      throw new ApiError(400, 'INVALID_PASSWORD', 'Password not found');
+    }
+    const validPassword = await bcrypt.compare(body.currentPassword, storedHash);
     if (!validPassword) {
       throw new ApiError(400, 'INVALID_PASSWORD', 'Current password is incorrect');
     }
 
     // Hash new password
     const newPasswordHash = await bcrypt.hash(body.newPassword, env.BCRYPT_ROUNDS);
+    
+    // Store new password in Redis
+    await fastify.redis.set(`user:password:${(request.user as any).email}`, newPasswordHash);
 
-    // Update password
+    // Update user timestamp
     await fastify.prisma.user.update({
-      where: { id: request.user!.id },
-      data: { passwordHash: newPasswordHash },
+      where: { id: (request.user as any).id },
+      data: { updatedAt: new Date() },
     });
 
-    // Revoke all refresh tokens
-    await fastify.prisma.refreshToken.updateMany({
-      where: {
-        userId: request.user!.id,
-        revokedAt: null,
-      },
-      data: { revokedAt: new Date() },
-    });
+    // Revoke all refresh tokens in Redis (delete all tokens for this user)
+    const keys = await fastify.redis.keys(`refresh:${(request.user as any).id}:*`);
+    if (keys.length > 0) {
+      await fastify.redis.del(...keys);
+    }
 
     // Audit log
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         action: 'PASSWORD_CHANGED',
         entity: 'user',
-        entityId: request.user!.id,
+        entityId: (request.user as any).id,
         ipAddress: request.ip,
         userAgent: request.headers['user-agent'],
       },
@@ -249,8 +249,7 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
                 type: 'object',
                 properties: {
                   id: { type: 'string' },
-                  name: { type: 'string' },
-                  scopes: { type: 'array', items: { type: 'string' } },
+                    scopes: { type: 'array', items: { type: 'string' } },
                   isActive: { type: 'boolean' },
                   lastUsedAt: { type: 'string' },
                   expiresAt: { type: 'string' },
@@ -263,16 +262,14 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const apiKeys = await fastify.prisma.apiKey.findMany({
-      where: { userId: request.user!.id },
+      where: { userId: (request.user as any).id },
       select: {
         id: true,
-        name: true,
-        scopes: true,
+        scope: true,
         isActive: true,
         lastUsedAt: true,
-        expiresAt: true,
         createdAt: true,
       },
       orderBy: { createdAt: 'desc' },
@@ -293,7 +290,6 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
       body: {
         type: 'object',
         properties: {
-          name: { type: 'string', minLength: 1 },
           scopes: { type: 'array', items: { type: 'string' } },
           expiresIn: { type: 'number', minimum: 1, maximum: 365 },
         },
@@ -309,7 +305,6 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
               properties: {
                 id: { type: 'string' },
                 key: { type: 'string' },
-                name: { type: 'string' },
                 scopes: { type: 'array', items: { type: 'string' } },
                 expiresAt: { type: 'string' },
               },
@@ -321,36 +316,28 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
     preHandler: [fastify.authenticate],
   }, async (request, reply) => {
     const body = createApiKeySchema.parse(request.body);
-    const env = getEnv();
-
-    // Generate API key
-    const keyId = nanoid();
-    const keySecret = nanoid(32);
-    const apiKey = `${env.API_KEY_PREFIX}${keyId}_${keySecret}`;
     
-    // Hash the key for storage
-    const keyHash = await bcrypt.hash(apiKey, env.BCRYPT_ROUNDS);
-
-    // Calculate expiration
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + body.expiresIn);
+    // Import encrypt function from shared-utils
+    const { encrypt } = await import('@happetrade/shared-utils');
 
     // Create API key
     const created = await fastify.prisma.apiKey.create({
       data: {
-        id: `ak_${keyId}`,
-        userId: request.user!.id,
-        name: body.name,
-        keyHash,
-        scopes: body.scopes,
+        id: `ak_${nanoid()}`,
+        userId: (request.user as any).id,
+        exchange: body.exchange,
+        environment: body.environment,
+        scope: body.scope,
+        apiKey: encrypt(body.apiKey),
+        secretKey: encrypt(body.secretKey),
+        passphrase: body.passphrase ? encrypt(body.passphrase) : null,
         isActive: true,
-        expiresAt,
       },
       select: {
         id: true,
-        name: true,
-        scopes: true,
-        expiresAt: true,
+        exchange: true,
+        environment: true,
+        scope: true,
       },
     });
 
@@ -358,11 +345,11 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         action: 'API_KEY_CREATED',
         entity: 'api_key',
         entityId: created.id,
-        metadata: { name: body.name, scopes: body.scopes },
+        metadata: { exchange: body.exchange, environment: body.environment, scope: body.scope },
         ipAddress: request.ip,
         userAgent: request.headers['user-agent'],
       },
@@ -370,10 +357,7 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
 
     return reply.status(201).send({
       success: true,
-      data: {
-        ...created,
-        key: apiKey, // Only shown once
-      },
+      data: created,
     });
   });
 
@@ -401,13 +385,13 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { keyId } = request.params as { keyId: string };
 
     const apiKey = await fastify.prisma.apiKey.findFirst({
       where: {
         id: keyId,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
       },
     });
 
@@ -425,7 +409,7 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
     await fastify.prisma.audit.create({
       data: {
         id: `aud_${nanoid()}`,
-        userId: request.user!.id,
+        userId: (request.user as any).id,
         action: 'API_KEY_REVOKED',
         entity: 'api_key',
         entityId: keyId,
@@ -467,12 +451,10 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
                 properties: {
                   id: { type: 'string' },
                   email: { type: 'string' },
-                  name: { type: 'string' },
-                  role: { type: 'string' },
+                    role: { type: 'string' },
                   isActive: { type: 'boolean' },
                   createdAt: { type: 'string' },
-                  lastLoginAt: { type: 'string' },
-                },
+                  },
               },
             },
             pagination: {
@@ -488,7 +470,7 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     preHandler: [fastify.authenticate, fastify.authorize(['admin'])],
-  }, async (request, reply) => {
+  }, async (request) => {
     const { limit = 10, offset = 0, role, isActive } = request.query as any;
 
     const where: any = {};
@@ -501,12 +483,10 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
         select: {
           id: true,
           email: true,
-          name: true,
-          role: true,
+            role: true,
           isActive: true,
           createdAt: true,
-          lastLoginAt: true,
-        },
+          },
         take: limit,
         skip: offset,
         orderBy: { createdAt: 'desc' },

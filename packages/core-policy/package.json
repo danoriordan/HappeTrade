@@ -2,8 +2,15 @@
   "name": "@happetrade/core-policy",
   "version": "0.1.0",
   "description": "Risk management and policy enforcement for HappeTrade",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
@@ -13,10 +20,12 @@
   },
   "dependencies": {
     "@happetrade/shared-schemas": "workspace:*",
-    "@happetrade/shared-utils": "workspace:*"
+    "@happetrade/shared-utils": "workspace:*",
+    "@prisma/client": "^5.22.0",
+    "decimal.js": "^10.4.3"
   },
   "devDependencies": {
-    "@types/node": "^20.14.9",
+    "@types/node": "^20.19.11",
     "typescript": "^5.5.3"
   },
   "files": [

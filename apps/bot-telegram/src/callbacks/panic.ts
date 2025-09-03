@@ -27,13 +27,13 @@ export async function handlePanicCallbacks(
           { parse_mode: 'Markdown' }
         )
         
-        logger.warn('Panic executed', {
+        logger.warn({
           userId: ctx.session?.userId,
           confirmCode,
           result
-        })
+        }, 'Panic executed')
       } catch (error) {
-        logger.error('Panic execution failed:', error)
+        logger.error({ error }, 'Panic execution failed')
         await ctx.editMessageText(
           '*Failed to execute emergency stop*\n\n' +
           'Please try again or contact support immediately.',

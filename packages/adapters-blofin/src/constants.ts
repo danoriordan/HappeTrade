@@ -12,17 +12,17 @@ export const BLOFIN_ENDPOINTS = {
 export const BLOFIN_API_VERSION = '/api/v1';
 
 export const BLOFIN_REST_ENDPOINTS = {
-  // Account
+  // Account (Private)
   balance: '/account/balance',
   positions: '/account/positions',
   
-  // Trading
+  // Trading (Private)
   placeOrder: '/trade/order',
   cancelOrder: '/trade/cancel-order',
   cancelAllOrders: '/trade/cancel-all-orders',
   batchOrders: '/trade/batch-orders',
   
-  // Market Data
+  // Market Data (Public)
   ticker: '/market/ticker',
   orderbook: '/market/orderbook',
   trades: '/market/trades',
@@ -30,14 +30,29 @@ export const BLOFIN_REST_ENDPOINTS = {
   fundingRate: '/market/funding-rate',
   symbols: '/market/symbols',
   
-  // Orders
+  // Public endpoints (corrected URLs)
+  instruments: '/market/instruments',
+  
+  // Orders (Private)
   openOrders: '/orders/open',
   orderHistory: '/orders/history',
   orderDetail: '/orders/detail',
   
-  // Trades
+  // Trades (Private)
   tradeHistory: '/trades/history'
 };
+
+// Define which endpoints are public (don't require authentication)
+export const BLOFIN_PUBLIC_ENDPOINTS = [
+  '/market/instruments',
+  '/market/ticker',
+  '/market/tickers',
+  '/market/orderbook',
+  '/market/trades',
+  '/market/klines',
+  '/market/funding-rate',
+  '/market/symbols'
+];
 
 export const BLOFIN_WS_CHANNELS = {
   ticker: 'ticker',
